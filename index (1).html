@@ -1,0 +1,1781 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>Clínica Equilibrium</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    // ── SUPABASE CLIENT (disponível globalmente) ──────────────────
+    const supabaseClient = supabase.createClient(
+      "https://mphfprpycuwudcxhuqqs.supabase.co",
+      "sb_publishable_nQ9hf5bYIiORsSbIstRRUA_1ycnXXuU"
+    );
+  </script>
+  <style>
+    :root{--eq-accent:#2d9e6b;--eq-accent-grad:linear-gradient(135deg,#2d9e6b,#2d9e6bcc);--eq-accent-18:#2d9e6b18;}
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+    body{font-family:'Segoe UI',system-ui,sans-serif;background:#f0f4f8;}
+    ::-webkit-scrollbar{width:6px;height:6px;}::-webkit-scrollbar-track{background:#f1f5f9;}
+    ::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:99px;}
+    #eq-loading{position:fixed;inset:0;background:#0f2027;display:flex;flex-direction:column;align-items:center;justify-content:center;color:white;gap:1rem;z-index:9999;}
+    #eq-error{display:none;position:fixed;inset:0;background:#0f2027;align-items:center;justify-content:center;padding:2rem;z-index:9999;}
+    #eq-error>div{background:white;border-radius:16px;padding:2rem;max-width:560px;width:100%;}
+    #eq-error h2{color:#ef4444;margin-bottom:.75rem;}#eq-error p{color:#64748b;font-size:.88rem;margin-bottom:.75rem;}
+    #eq-error pre{background:#f8fafc;border-radius:8px;padding:.85rem;font-size:.78rem;overflow:auto;white-space:pre-wrap;word-break:break-all;color:#ef4444;}
+  </style>
+</head>
+<body>
+  <div id="eq-loading">
+    <div style="width:56px;height:56px;border-radius:14px;background:linear-gradient(135deg,#2d9e6b,#1a7a52);display:flex;align-items:center;justify-content:center;font-size:2rem">🧠</div>
+    <span style="opacity:.5;font-size:.9rem">Carregando...</span>
+  </div>
+  <div id="eq-error"><div><h2>⚠️ Erro ao iniciar</h2><p>Abra com internet ativa na primeira vez.</p><pre id="eq-error-msg"></pre></div></div>
+  <div id="root"></div>
+  <script>
+    function showError(m){document.getElementById('eq-loading').style.display='none';document.getElementById('eq-error').style.display='flex';document.getElementById('eq-error-msg').textContent=String(m);}
+    // Aviso se aberto como file:// (pode causar problemas de CORS com Supabase)
+    if(location.protocol === 'file:') {
+      console.warn('⚠️ Aberto como file:// — Supabase pode bloquear por CORS. Use um servidor local (ex: extensão Live Server no VS Code) ou hospede o arquivo.');
+    }
+    window.addEventListener('error',function(e){showError((e.message||'')+'\n'+(e.filename?e.filename+':'+e.lineno:''));});
+    window.addEventListener('unhandledrejection',function(e){showError(e.reason);});
+  </script>
+  <script type="text/babel">
+    const { useState, useEffect, useMemo } = React;
+    // ── localStorage (apenas para config local) ──────────────────
+    const loadLocal = (key, fallback) => { try { const r=localStorage.getItem(key); return r?JSON.parse(r):fallback; } catch(e) { return fallback; } };
+    const saveLocal = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch(e) {} };
+
+    // ── Helpers Supabase ──────────────────────────────────────────
+    const DB = {
+      // USERS
+      async getUsers() {
+        const { data, error } = await supabaseClient.from('Usuários').select('*');
+        if(error){ console.error('getUsers:', error); return []; }
+        return data || [];
+      },
+      async upsertUser(user) {
+        const { id, ...fields } = user;
+        if(id) {
+          const { error } = await supabaseClient.from('Usuários').update(fields).eq('id', id);
+          if(error) console.error('updateUser:', error);
+        } else {
+          const { error } = await supabaseClient.from('Usuários').insert(fields);
+          if(error) console.error('insertUser:', error);
+        }
+      },
+      async deleteUser(id) {
+        const { error } = await supabaseClient.from('Usuários').delete().eq('id', id);
+        if(error) console.error('deleteUser:', error);
+      },
+      // PATIENTS
+      async getPatients() {
+        const { data, error } = await supabaseClient.from('pacientes').select('*');
+        if(error){ console.error('getPatients:', error); return []; }
+        return data || [];
+      },
+      async upsertPatient(patient) {
+        const { error } = await supabaseClient.from('pacientes').upsert(patient, { onConflict: 'id' });
+        if(error) console.error('upsertPatient:', error);
+      },
+      async deletePatient(id) {
+        const { error } = await supabaseClient.from('pacientes').delete().eq('id', id);
+        if(error) console.error('deletePatient:', error);
+      },
+      // APPOINTMENTS
+      async getAppointments() {
+        const { data, error } = await supabaseClient.from('agendamentos').select('*');
+        if(error){ console.error('getAppointments:', error); return []; }
+        return data || [];
+      },
+      async upsertAppointment(app) {
+        const { error } = await supabaseClient.from('agendamentos').upsert(app, { onConflict: 'id' });
+        if(error) console.error('upsertAppointment:', error);
+      },
+      async upsertManyAppointments(apps) {
+        const { error } = await supabaseClient.from('agendamentos').upsert(apps, { onConflict: 'id' });
+        if(error) console.error('upsertManyAppointments:', error);
+      },
+      async deleteAppointment(id) {
+        const { error } = await supabaseClient.from('agendamentos').delete().eq('id', id);
+        if(error) console.error('deleteAppointment:', error);
+      },
+      async deleteAppointmentsBySeries(seriesId) {
+        const { error } = await supabaseClient.from('agendamentos').delete().eq('seriesId', seriesId);
+        if(error) console.error('deleteAppointmentsBySeries:', error);
+      },
+      async updateAppointmentsByScope(seriesId, fromDate, fields) {
+        const { error } = await supabaseClient.from('agendamentos')
+          .update(fields).eq('seriesId', seriesId).gte('date', fromDate);
+        if(error) console.error('updateAppointmentsByScope:', error);
+      },
+      async updateAllInSeries(seriesId, fields) {
+        const { error } = await supabaseClient.from('agendamentos')
+          .update(fields).eq('seriesId', seriesId);
+        if(error) console.error('updateAllInSeries:', error);
+      },
+      // RECORDS (Prontuário)
+      async getRecords() {
+        const { data, error } = await supabaseClient.from('registros').select('*');
+        if(error){ console.error('getRecords:', error); return []; }
+        return data || [];
+      },
+      async upsertRecord(record) {
+        const { error } = await supabaseClient.from('registros').upsert(record, { onConflict: 'id' });
+        if(error) console.error('upsertRecord:', error);
+      },
+      async deleteRecord(id) {
+        const { error } = await supabaseClient.from('registros').delete().eq('id', id);
+        if(error) console.error('deleteRecord:', error);
+      },
+    };
+// ── GRÁFICOS SVG PUROS (sem biblioteca externa) ───────────────
+
+function BarGroupSVG({ data, keys, colors, nameKey, height=220 }) {
+  const max = Math.max(...data.flatMap(d => keys.map(k => d[k]||0)), 1);
+  const W = 560; const H = height; const PB = 28; const PT = 10; const PL = 8; const PR = 8;
+  const chartH = H - PB - PT;
+  const barW = Math.floor((W - PL - PR) / data.length);
+  const groupW = barW * 0.8;
+  const bw = Math.floor(groupW / keys.length) - 2;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} style={{width:"100%",height}} preserveAspectRatio="xMidYMid meet">
+      {/* Linhas guia */}
+      {[0,0.25,0.5,0.75,1].map((r,i)=>{
+        const y = PT + chartH * (1 - r);
+        return <line key={i} x1={PL} x2={W-PR} y1={y} y2={y} stroke="#f1f5f9" strokeWidth="1" />;
+      })}
+      {/* Barras */}
+      {data.map((d,i)=>{
+        const cx = PL + i * barW + barW/2;
+        const gx = cx - groupW/2;
+        return keys.map((k,ki)=>{
+          const val = d[k]||0;
+          const bh = (val/max)*chartH;
+          const x = gx + ki*(bw+2);
+          const y = PT + chartH - bh;
+          return val>0 ? (
+            <g key={k}>
+              <rect x={x} y={y} width={bw} height={bh} fill={colors[ki]} rx="3" />
+              {val>0 && bh>14 && <text x={x+bw/2} y={y+12} textAnchor="middle" fontSize="9" fill="white" fontWeight="700">{val}</text>}
+            </g>
+          ) : null;
+        });
+      })}
+      {/* Labels meses */}
+      {data.map((d,i)=>{
+        const cx = PL + i * barW + barW/2;
+        return <text key={i} x={cx} y={H-6} textAnchor="middle" fontSize="10" fill="#94a3b8">{d[nameKey]}</text>;
+      })}
+    </svg>
+  );
+}
+
+function DonutSVG({ data }) {
+  const total = data.reduce((s,d)=>s+d.value,0)||1;
+  const R=70; const r=42; const cx=100; const cy=90;
+  let angle = -Math.PI/2;
+  const slices = data.map(d=>{
+    const a = (d.value/total)*2*Math.PI;
+    const x1=cx+R*Math.cos(angle); const y1=cy+R*Math.sin(angle);
+    angle+=a;
+    const x2=cx+R*Math.cos(angle); const y2=cy+R*Math.sin(angle);
+    const xi1=cx+r*Math.cos(angle-a); const yi1=cy+r*Math.sin(angle-a);
+    const xi2=cx+r*Math.cos(angle);  const yi2=cy+r*Math.sin(angle);
+    const large=a>Math.PI?1:0;
+    return { path:`M${x1},${y1} A${R},${R},0,${large},1,${x2},${y2} L${xi2},${yi2} A${r},${r},0,${large},0,${xi1},${yi1} Z`, color:d.color, name:d.name, value:d.value };
+  });
+  return (
+    <svg viewBox="0 0 200 180" style={{width:"100%",maxHeight:"170px"}}>
+      {slices.map((s,i)=><path key={i} d={s.path} fill={s.color} />)}
+      <text x={cx} y={cy-4} textAnchor="middle" fontSize="18" fontWeight="800" fill={DARK}>{total}</text>
+      <text x={cx} y={cy+12} textAnchor="middle" fontSize="9" fill="#94a3b8">total</text>
+    </svg>
+  );
+}
+
+function HBarSVG({ data, color="#2d9e6b", height=200 }) {
+  const max = Math.max(...data.map(d=>d.sessoes||0), 1);
+  const W=360; const rowH=36; const H=data.length*rowH+10; const labelW=70;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} style={{width:"100%",height:Math.min(height,H)}} preserveAspectRatio="xMidYMid meet">
+      {data.map((d,i)=>{
+        const barMax = W - labelW - 40;
+        const bw = (d.sessoes/max)*barMax;
+        const y = i*rowH + 8;
+        return (
+          <g key={i}>
+            <text x={0} y={y+16} fontSize="11" fill="#64748b" fontWeight="600">{d.name}</text>
+            <rect x={labelW} y={y+4} width={Math.max(bw,2)} height={20} fill={color} rx="4" />
+            {d.realizadas>0 && <rect x={labelW} y={y+4} width={(d.realizadas/max)*barMax} height={20} fill="#a7f3d0" rx="4" />}
+            <text x={labelW+(Math.max(bw,2))+6} y={y+17} fontSize="10" fill="#94a3b8">{d.sessoes}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function LineSVG({ data, color="#6366f1", height=180 }) {
+  const values = data.map(d=>d.sessoes||0);
+  const max = Math.max(...values, 1);
+  const W=520; const H=height; const PB=24; const PT=10; const PL=10; const PR=10;
+  const chartW=W-PL-PR; const chartH=H-PB-PT;
+  const pts = values.map((v,i)=>{
+    const x=PL+(i/(values.length-1||1))*chartW;
+    const y=PT+chartH*(1-v/max);
+    return [x,y];
+  });
+  const pathD = pts.map((p,i)=>`${i===0?"M":"L"}${p[0]},${p[1]}`).join(" ");
+  const areaD = pathD + ` L${pts[pts.length-1][0]},${PT+chartH} L${pts[0][0]},${PT+chartH} Z`;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} style={{width:"100%",height}} preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <linearGradient id="lg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity="0.2"/>
+          <stop offset="100%" stopColor={color} stopOpacity="0"/>
+        </linearGradient>
+      </defs>
+      {[0,0.5,1].map((r,i)=>{
+        const y=PT+chartH*(1-r);
+        return <line key={i} x1={PL} x2={W-PR} y1={y} y2={y} stroke="#f1f5f9" strokeWidth="1"/>;
+      })}
+      <path d={areaD} fill="url(#lg)" />
+      <path d={pathD} fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+      {pts.map((p,i)=>values[i]>0&&<circle key={i} cx={p[0]} cy={p[1]} r="4" fill={color} />)}
+      {data.map((d,i)=>{
+        const x=PL+(i/(data.length-1||1))*chartW;
+        return <text key={i} x={x} y={H-4} textAnchor="middle" fontSize="10" fill="#94a3b8">{d.mes}</text>;
+      })}
+    </svg>
+  );
+}
+const DEFAULT_ADMIN = { id:"admin-1", name:"Administrador", email:"", password:"", role:"admin", crp:"" };
+const MONTHS = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+const MONTHS_FULL = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
+const DAYS_SHORT = ["D","S","T","Q","Q","S","S"];
+const DAYS_FULL = ["Domingo","Segunda-feira","Terça-feira","Quarta-feira","Quinta-feira","Sexta-feira","Sábado"];
+const SERIES_WEEKS = 52;
+const STATUS = { agendado:"#f59e0b", confirmado:"#10b981", realizado:"#6366f1", cancelado:"#ef4444" };
+const STATUS_LABEL = { agendado:"Agendado", confirmado:"Confirmado", realizado:"Realizado", cancelado:"Cancelado" };
+const CID10 = ["F32 – Ep. depressivo","F33 – Dep. recorrente","F40 – Transt. fóbico","F41 – Outros ansiosos","F41.0 – Pânico","F41.1 – Ans. generalizada","F42 – TOC","F43 – Estresse grave","F43.1 – TEPT","F43.2 – Adaptação","F60 – Personalidade","F90 – TDAH","F84 – TEA","F10 – Álcool/drogas","Z73 – Burnout","Outro"];
+const GREEN = "#2d9e6b"; const DARK = "#1a2e3b";
+const CONVENIOS = ["Geap","Asfal","Assefaz","Unimed"];
+const DURACOES = ["30 min","40 min","1 hora"];
+const PACKAGES = [
+  { id:"pkg1", name:"Equipsi Psicoterapia Mensal", desc:"4 sessões/mês", value:240 },
+  { id:"pkg2", name:"Equipsi Estendido",           desc:"1h por sessão",  value:350 },
+  { id:"pkg3", name:"EQUIKIDS",                    desc:"30min/sessão",   value:350 },
+  { id:"pkg4", name:"Equilibrium Terapia de Casal",desc:"Mensal",         value:600 },
+  { id:"pkg5", name:"Avaliação Neuropsicológica",  desc:"Completa",       value:2400 },
+];
+const MODALIDADE_COLOR = { particular:"#6366f1", convenio:"#10b981", pacote:"#f59e0b" };
+const MODALIDADE_LABEL = { particular:"Particular", convenio:"Convênio", pacote:"Pacote" };
+const EMOJIS_CLINICA = ["🧠","🏥","💆","🌿","🩺","💙","🌟","✨","🎯","🔵","🌸","🤍"];
+const DEFAULT_CONFIG = {
+  nome:"Clínica Equilibrium", cnpj:"", endereco:"", telefone:"", email:"",
+  cor:"#2d9e6b", emoji:"🧠",
+  horarios:{ semanaInicio:"08:00", semanaFim:"20:00", manhaFim:"13:00", tardeInicio:"14:00", sabadoInicio:"08:00", sabadoFim:"15:00", sabadoAtivo:true, domingoAtivo:false },
+  convenios:["Geap","Asfal","Assefaz","Unimed"],
+  pacotes:[
+    { id:"pkg1", name:"Equipsi Psicoterapia Mensal", desc:"4 sessões/mês", value:240 },
+    { id:"pkg2", name:"Equipsi Estendido",           desc:"1h por sessão",  value:350 },
+    { id:"pkg3", name:"EQUIKIDS",                    desc:"30min/sessão",   value:350 },
+    { id:"pkg4", name:"Equilibrium Terapia de Casal",desc:"Mensal",         value:600 },
+    { id:"pkg5", name:"Avaliação Neuropsicológica",  desc:"Completa",       value:2400 },
+  ]
+};
+
+// ── UI PRIMITIVOS ────────────────────────────────────────────
+const Input = ({ label, ...p }) => (
+  <div><label style={{ display:"block", color:"#64748b", fontSize:"0.78rem", fontWeight:"600", marginBottom:"0.3rem", textTransform:"uppercase", letterSpacing:"0.05em" }}>{label}</label>
+  <input {...p} style={{ width:"100%", padding:"0.65rem 0.85rem", border:"1.5px solid #e2e8f0", borderRadius:"10px", fontSize:"0.9rem", outline:"none", boxSizing:"border-box", fontFamily:"inherit", background:"#fafbfc", ...p.style }} onFocus={e=>e.target.style.borderColor=GREEN} onBlur={e=>e.target.style.borderColor="#e2e8f0"} /></div>
+);
+const Sel = ({ label, children, ...p }) => (
+  <div><label style={{ display:"block", color:"#64748b", fontSize:"0.78rem", fontWeight:"600", marginBottom:"0.3rem", textTransform:"uppercase", letterSpacing:"0.05em" }}>{label}</label>
+  <select {...p} style={{ width:"100%", padding:"0.65rem 0.85rem", border:"1.5px solid #e2e8f0", borderRadius:"10px", fontSize:"0.9rem", outline:"none", background:"#fafbfc", fontFamily:"inherit" }}>{children}</select></div>
+);
+const Txt = ({ label, ...p }) => (
+  <div>{label && <label style={{ display:"block", color:"#64748b", fontSize:"0.78rem", fontWeight:"600", marginBottom:"0.3rem", textTransform:"uppercase", letterSpacing:"0.05em" }}>{label}</label>}
+  <textarea {...p} style={{ width:"100%", padding:"0.65rem 0.85rem", border:"1.5px solid #e2e8f0", borderRadius:"10px", fontSize:"0.9rem", outline:"none", resize:"vertical", boxSizing:"border-box", fontFamily:"inherit", background:"#fafbfc", ...p.style }} onFocus={e=>e.target.style.borderColor=GREEN} onBlur={e=>e.target.style.borderColor="#e2e8f0"} /></div>
+);
+const Btn = ({ children, variant="primary", sm, ...p }) => (
+  <button {...p} style={{ padding: sm?"0.45rem 0.9rem":"0.7rem 1.3rem", border:"none", borderRadius:"10px", cursor:"pointer", fontWeight:"600", fontSize: sm?"0.8rem":"0.88rem", fontFamily:"inherit",
+    background: variant==="primary"?"var(--eq-accent-grad, linear-gradient(135deg,#2d9e6b,#1a7a52))" : variant==="danger"?"#fef2f2" : "#f1f5f9",
+    color: variant==="primary"?"white" : variant==="danger"?"#ef4444" : "#374151", ...p.style
+  }} onMouseOver={e=>e.currentTarget.style.opacity="0.82"} onMouseOut={e=>e.currentTarget.style.opacity="1"}>{children}</button>
+);
+const Modal = ({ title, onClose, children, wide }) => (
+  <div style={{ position:"fixed", inset:0, background:"rgba(15,32,39,0.72)", display:"flex", alignItems:"center", justifyContent:"center", zIndex:1000, padding:"1rem", backdropFilter:"blur(4px)" }}>
+    <div style={{ background:"white", borderRadius:"20px", padding:"2rem", width:"100%", maxWidth: wide?"760px":"500px", maxHeight:"92vh", overflow:"auto", boxShadow:"0 30px 80px rgba(0,0,0,0.28)" }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"1.5rem" }}>
+        <h2 style={{ margin:0, fontSize:"1.1rem", color:DARK, fontWeight:"700" }}>{title}</h2>
+        <button onClick={onClose} style={{ width:"30px", height:"30px", borderRadius:"8px", border:"none", background:"#f1f5f9", cursor:"pointer", color:"#64748b", fontSize:"0.9rem" }}>✕</button>
+      </div>
+      {children}
+    </div>
+  </div>
+);
+const Badge = ({ status }) => (
+  <span style={{ fontSize:"0.7rem", padding:"0.22rem 0.6rem", borderRadius:"20px", background:STATUS[status]+"22", color:STATUS[status], fontWeight:"700", whiteSpace:"nowrap" }}>{STATUS_LABEL[status]}</span>
+);
+const SeriesBadge = () => (
+  <span style={{ fontSize:"0.66rem", padding:"0.18rem 0.5rem", borderRadius:"20px", background:"#e0f2fe", color:"#0369a1", fontWeight:"700", whiteSpace:"nowrap" }}>🔁 Recorrente</span>
+);
+const ModalidadeBadge = ({ patient }) => {
+  if(!patient?.modalidade) return null;
+  const color = MODALIDADE_COLOR[patient.modalidade]||"#94a3b8";
+  const label = patient.modalidade==="convenio" ? (patient.convenioNome||"Convênio")
+    : patient.modalidade==="pacote" ? (PACKAGES.find(p=>p.id===patient.pacoteId)?.name||"Pacote")
+    : "Particular";
+  return <span style={{ fontSize:"0.66rem", padding:"0.18rem 0.55rem", borderRadius:"20px", background:color+"18", color, fontWeight:"700", whiteSpace:"nowrap" }}>💳 {label}</span>;
+};
+
+// ── CARD MÉTRICA ─────────────────────────────────────────────
+const MetricCard = ({ label, value, sub, color, icon }) => (
+  <div style={{ background:"white", borderRadius:"16px", padding:"1.35rem 1.5rem", boxShadow:"0 1px 10px rgba(0,0,0,0.06)", borderTop:`3px solid ${color}` }}>
+    <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start" }}>
+      <div>
+        <div style={{ fontSize:"0.72rem", color:"#94a3b8", fontWeight:"700", textTransform:"uppercase", letterSpacing:"0.06em", marginBottom:"0.4rem" }}>{label}</div>
+        <div style={{ fontSize:"2rem", fontWeight:"800", color, lineHeight:1 }}>{value}</div>
+        {sub && <div style={{ fontSize:"0.75rem", color:"#94a3b8", marginTop:"0.35rem" }}>{sub}</div>}
+      </div>
+      <div style={{ width:"42px", height:"42px", borderRadius:"12px", background:color+"18", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1.3rem" }}>{icon}</div>
+    </div>
+  </div>
+);
+
+// ── MODAL DE ESCOPO DE SÉRIE (estilo Google Agenda) ───────────
+function SeriesActionModal({ actionType, onChoice, onClose }) {
+  const isEdit = actionType === "edit";
+  const icon = isEdit ? "✏️" : "🗑️";
+  const actionLabel = isEdit ? "editar" : "excluir";
+  const opt = (color, scope, title, desc) => (
+    <div onClick={()=>onChoice(scope)} style={{ display:"flex", alignItems:"center", gap:"1rem", padding:"1rem 1.2rem", border:`1.5px solid ${color}33`, borderRadius:"12px", cursor:"pointer", background:`${color}08`, marginBottom:"0.65rem" }}
+      onMouseOver={e=>e.currentTarget.style.background=`${color}18`}
+      onMouseOut={e=>e.currentTarget.style.background=`${color}08`}>
+      <div style={{ width:"36px", height:"36px", borderRadius:"8px", background:`${color}22`, display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1rem", flexShrink:0 }}>{icon}</div>
+      <div><div style={{ fontWeight:"700", color:DARK, fontSize:"0.88rem" }}>{title}</div><div style={{ color:"#64748b", fontSize:"0.75rem", marginTop:"0.1rem" }}>{desc}</div></div>
+    </div>
+  );
+  return (
+    <div style={{ position:"fixed", inset:0, background:"rgba(15,32,39,0.72)", display:"flex", alignItems:"center", justifyContent:"center", zIndex:1100, padding:"1rem", backdropFilter:"blur(4px)" }}>
+      <div style={{ background:"white", borderRadius:"20px", padding:"2rem", width:"100%", maxWidth:"420px", boxShadow:"0 30px 80px rgba(0,0,0,0.28)" }}>
+        <div style={{ display:"flex", alignItems:"center", gap:"0.75rem", marginBottom:"0.4rem" }}>
+          <div style={{ width:"40px", height:"40px", borderRadius:"10px", background:"#e0f2fe", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1.1rem" }}>🔁</div>
+          <h2 style={{ margin:0, fontSize:"1.05rem", color:DARK, fontWeight:"700" }}>{isEdit?"Editar":"Excluir"} agendamento recorrente</h2>
+        </div>
+        <p style={{ color:"#64748b", fontSize:"0.85rem", margin:"0.5rem 0 1.25rem" }}>Este agendamento é parte de uma série. O que deseja {actionLabel}?</p>
+        {opt("#6366f1","single","Somente esta sessão","As outras sessões não são afetadas")}
+        {opt("#f59e0b","following","Esta e as próximas sessões","Sessões anteriores permanecem intactas")}
+        {opt("#ef4444","all","Toda a série",`Remove todas as ${SERIES_WEEKS} sessões geradas`)}
+        <div style={{ display:"flex", justifyContent:"flex-end", marginTop:"0.5rem" }}>
+          <Btn variant="ghost" onClick={onClose}>Cancelar</Btn>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── ANAMNESE ─────────────────────────────────────────────────
+function AnamneseModal({ patient, users, currentUser, isAdmin, onClose, onSave }) {
+  const ana = patient.anamnese || {};
+  const [fd, setFd] = useState({
+    queixaPrincipal:   ana.queixaPrincipal   || "",
+    historicoFamiliar: ana.historicoFamiliar  || "",
+    saudeFisica:       ana.saudeFisica        || "",
+    sono:              ana.sono               || "",
+    alimentacao:       ana.alimentacao        || "",
+    historicoTratamentos: ana.historicoTratamentos || "",
+    observacoes:       ana.observacoes        || "",
+    date:              ana.date               || new Date().toISOString().split("T")[0],
+    psychologistId:    ana.psychologistId     || currentUser.id,
+  });
+  const [saved, setSaved] = useState(false);
+
+  const psName = id => users.find(u=>u.id===id)?.name || "—";
+  const canEdit = isAdmin || !ana.psychologistId || ana.psychologistId === currentUser.id;
+
+  const submit = () => {
+    onSave({ ...fd, psychologistId: fd.psychologistId || currentUser.id });
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2500);
+  };
+
+  const sec = (icon, title) => (
+    <div style={{ display:"flex", alignItems:"center", gap:"0.5rem", fontSize:"0.72rem", fontWeight:"700", color:"#94a3b8", textTransform:"uppercase", letterSpacing:"0.06em", marginBottom:"0.75rem", marginTop:"0.25rem" }}>
+      <span>{icon}</span>{title}
+    </div>
+  );
+
+  return (
+    <Modal title={"🗂️ Anamnese — "+patient.name} onClose={onClose} wide>
+      {/* Cabeçalho informativo */}
+      <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"0.9rem 1.15rem", marginBottom:"1.5rem", display:"flex", gap:"1.5rem", flexWrap:"wrap", alignItems:"center" }}>
+        {ana.date
+          ? <div><div style={{ fontSize:"0.68rem", color:"#94a3b8", fontWeight:"600", textTransform:"uppercase" }}>Preenchida em</div><div style={{ fontWeight:"700", color:DARK, fontSize:"0.85rem" }}>{new Date(ana.date+"T00:00:00").toLocaleDateString("pt-BR")}</div></div>
+          : <div style={{ fontSize:"0.82rem", color:"#f59e0b", fontWeight:"600" }}>⚠️ Anamnese ainda não preenchida</div>
+        }
+        {ana.psychologistId && <div><div style={{ fontSize:"0.68rem", color:"#94a3b8", fontWeight:"600", textTransform:"uppercase" }}>Responsável</div><div style={{ fontWeight:"700", color:DARK, fontSize:"0.85rem" }}>{psName(ana.psychologistId)}</div></div>}
+        <div style={{ marginLeft:"auto" }}>
+          <span style={{ fontSize:"0.7rem", padding:"0.25rem 0.7rem", borderRadius:"20px", background:"#fee2e2", color:"#991b1b", fontWeight:"700" }}>🔒 Acesso restrito</span>
+        </div>
+      </div>
+
+      <div style={{ display:"flex", flexDirection:"column", gap:"1.25rem" }}>
+
+        {/* Data + Psicólogo */}
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"1rem" }}>
+          <Input label="Data da anamnese" type="date" value={fd.date} onChange={e=>setFd({...fd,date:e.target.value})} disabled={!canEdit} />
+          {isAdmin
+            ? <Sel label="Psicólogo responsável" value={fd.psychologistId} onChange={e=>setFd({...fd,psychologistId:e.target.value})}>
+                {users.filter(u=>u.role==="psicologo"||u.role==="admin").map(u=><option key={u.id} value={u.id}>{u.name}</option>)}
+              </Sel>
+            : <div><label style={{ display:"block", color:"#64748b", fontSize:"0.78rem", fontWeight:"600", marginBottom:"0.3rem", textTransform:"uppercase" }}>Psicólogo</label><div style={{ padding:"0.65rem 0.85rem", border:"1.5px solid #e2e8f0", borderRadius:"10px", fontSize:"0.9rem", background:"#f8fafc", color:"#374151" }}>{psName(currentUser.id)}</div></div>
+          }
+        </div>
+
+        {/* 1. Queixa principal */}
+        <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"1rem 1.15rem" }}>
+          {sec("🎯","1. Queixa principal e demanda inicial")}
+          <Txt value={fd.queixaPrincipal} onChange={e=>setFd({...fd,queixaPrincipal:e.target.value})} rows={4} disabled={!canEdit}
+            placeholder="Motivo pelo qual o paciente busca atendimento, queixas relatadas, expectativas em relação ao tratamento..." />
+        </div>
+
+        {/* 2. Histórico familiar */}
+        <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"1rem 1.15rem" }}>
+          {sec("👨‍👩‍👧","2. Histórico familiar")}
+          <Txt value={fd.historicoFamiliar} onChange={e=>setFd({...fd,historicoFamiliar:e.target.value})} rows={4} disabled={!canEdit}
+            placeholder="Composição familiar, relacionamentos, dinâmica familiar, histórico de transtornos mentais na família, eventos significativos..." />
+        </div>
+
+        {/* 3. Saúde física */}
+        <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"1rem 1.15rem" }}>
+          {sec("🏥","3. Saúde física")}
+          <Txt value={fd.saudeFisica} onChange={e=>setFd({...fd,saudeFisica:e.target.value})} rows={3} disabled={!canEdit}
+            placeholder="Doenças crônicas, medicamentos em uso, cirurgias, alergias, deficiências, acompanhamento médico..." />
+        </div>
+
+        {/* 4. Sono */}
+        <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"1rem 1.15rem" }}>
+          {sec("🌙","4. Padrão de sono")}
+          <Txt value={fd.sono} onChange={e=>setFd({...fd,sono:e.target.value})} rows={3} disabled={!canEdit}
+            placeholder="Quantidade de horas, qualidade, insônia, hipersonia, sonhos recorrentes, uso de medicação para dormir..." />
+        </div>
+
+        {/* 5. Alimentação */}
+        <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"1rem 1.15rem" }}>
+          {sec("🍽️","5. Hábitos alimentares")}
+          <Txt value={fd.alimentacao} onChange={e=>setFd({...fd,alimentacao:e.target.value})} rows={3} disabled={!canEdit}
+            placeholder="Frequência das refeições, restrições, compulsão, restrição alimentar, relação com o corpo e alimentação..." />
+        </div>
+
+        {/* 6. Histórico de tratamentos */}
+        <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"1rem 1.15rem" }}>
+          {sec("📋","6. Histórico de tratamentos anteriores")}
+          <Txt value={fd.historicoTratamentos} onChange={e=>setFd({...fd,historicoTratamentos:e.target.value})} rows={4} disabled={!canEdit}
+            placeholder="Acompanhamento psicológico anterior (quando, duração, motivo do encerramento), acompanhamento psiquiátrico, internações, outros tratamentos..." />
+        </div>
+
+        {/* 7. Observações clínicas */}
+        <div style={{ background:"#fffbeb", borderRadius:"12px", padding:"1rem 1.15rem" }}>
+          {sec("🔍","7. Observações clínicas iniciais")}
+          <Txt value={fd.observacoes} onChange={e=>setFd({...fd,observacoes:e.target.value})} rows={3} disabled={!canEdit}
+            placeholder="Impressões iniciais, hipóteses diagnósticas, aspectos relevantes observados na primeira sessão..." style={{ background:"#fffbeb" }} />
+        </div>
+
+        {!canEdit && <div style={{ background:"#fef2f2", borderRadius:"10px", padding:"0.75rem 1rem", color:"#991b1b", fontSize:"0.83rem" }}>🔒 Apenas o psicólogo responsável ou o administrador podem editar esta anamnese.</div>}
+        {saved && <div style={{ background:"#d1fae5", borderRadius:"10px", padding:"0.75rem 1rem", color:"#065f46", fontSize:"0.83rem" }}>✅ Anamnese salva com sucesso!</div>}
+
+        {canEdit && (
+          <div style={{ display:"flex", gap:"0.75rem", justifyContent:"flex-end" }}>
+            <Btn variant="ghost" onClick={onClose}>Fechar</Btn>
+            <Btn onClick={submit}>💾 Salvar anamnese</Btn>
+          </div>
+        )}
+        {!canEdit && <div style={{ display:"flex", justifyContent:"flex-end" }}><Btn variant="ghost" onClick={onClose}>Fechar</Btn></div>}
+      </div>
+    </Modal>
+  );
+}
+
+// ── PRONTUÁRIO ───────────────────────────────────────────────
+function ProntuarioModal({ patient, records, users, currentUser, isAdmin, onClose, onSave, onDelete }) {
+  const [showForm, setShowForm] = useState(false);
+  const [editRec, setEditRec] = useState(null);
+  const [fd, setFd] = useState({});
+  const [err, setErr] = useState("");
+  const patRecs = records.filter(r=>r.patientId===patient.id).sort((a,b)=>b.date.localeCompare(a.date));
+  const canEdit = r => isAdmin || r.psychologistId === currentUser.id;
+  const openForm = (rec=null) => { setEditRec(rec); setErr(""); setFd(rec ? {...rec} : { date:new Date().toISOString().split("T")[0], psychologistId:isAdmin?"":currentUser.id, cid10:"", queixa:"", evolucao:"", conduta:"", obs:"" }); setShowForm(true); };
+  const closeForm = () => { setShowForm(false); setEditRec(null); setFd({}); setErr(""); };
+  const submit = () => { if(!fd.date||!fd.psychologistId||!fd.evolucao){setErr("Preencha data, psicólogo e evolução.");return;} onSave(editRec,fd); closeForm(); };
+  const psName = id => users.find(u=>u.id===id)?.name||"—";
+  return (
+    <Modal title={"📋 Prontuário — "+patient.name} onClose={onClose} wide>
+      {!showForm ? (<>
+        <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"1rem 1.25rem", marginBottom:"1.5rem", display:"flex", gap:"1.5rem", flexWrap:"wrap" }}>
+          {patient.birthdate&&<div><div style={{ fontSize:"0.7rem", color:"#94a3b8", fontWeight:"600", textTransform:"uppercase" }}>Nascimento</div><div style={{ fontWeight:"600", color:DARK, fontSize:"0.88rem" }}>{patient.birthdate}</div></div>}
+          {patient.cpf&&<div><div style={{ fontSize:"0.7rem", color:"#94a3b8", fontWeight:"600", textTransform:"uppercase" }}>CPF</div><div style={{ fontWeight:"600", color:DARK, fontSize:"0.88rem" }}>{patient.cpf}</div></div>}
+          {patient.phone&&<div><div style={{ fontSize:"0.7rem", color:"#94a3b8", fontWeight:"600", textTransform:"uppercase" }}>Telefone</div><div style={{ fontWeight:"600", color:DARK, fontSize:"0.88rem" }}>{patient.phone}</div></div>}
+          {patient.modalidade&&<div><div style={{ fontSize:"0.7rem", color:"#94a3b8", fontWeight:"600", textTransform:"uppercase" }}>Modalidade</div><div style={{ marginTop:"0.2rem" }}><ModalidadeBadge patient={patient} /></div></div>}
+          {patient.modalidade==="convenio"&&patient.convenioCarteirinha&&<div><div style={{ fontSize:"0.7rem", color:"#94a3b8", fontWeight:"600", textTransform:"uppercase" }}>Carteirinha</div><div style={{ fontWeight:"600", color:DARK, fontSize:"0.88rem" }}>{patient.convenioCarteirinha}{patient.convenioValidade&&<span style={{ color:"#94a3b8", fontWeight:"400" }}> · val. {new Date(patient.convenioValidade+"T00:00:00").toLocaleDateString("pt-BR")}</span>}</div></div>}
+          <div><div style={{ fontSize:"0.7rem", color:"#94a3b8", fontWeight:"600", textTransform:"uppercase" }}>Total de sessões</div><div style={{ fontWeight:"800", color:GREEN, fontSize:"1.1rem" }}>{patRecs.length}</div></div>
+        </div>
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"1rem" }}>
+          <span style={{ fontWeight:"700", color:DARK }}>Histórico clínico</span>
+          <Btn sm onClick={()=>openForm()}>+ Nova anotação</Btn>
+        </div>
+        {patRecs.length===0
+          ? <div style={{ textAlign:"center", padding:"2.5rem", color:"#94a3b8", background:"#f8fafc", borderRadius:"12px" }}>Nenhuma anotação registrada ainda.</div>
+          : patRecs.map(rec=>(
+            <div key={rec.id} style={{ border:"1.5px solid #e2e8f0", borderRadius:"14px", padding:"1.2rem", marginBottom:"0.8rem", borderLeft:"4px solid "+GREEN }}>
+              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:"0.7rem" }}>
+                <div>
+                  <div style={{ fontWeight:"700", color:DARK, fontSize:"0.88rem" }}>📅 {rec.date}</div>
+                  <div style={{ color:"#64748b", fontSize:"0.76rem", marginTop:"0.15rem" }}>
+                    {psName(rec.psychologistId)}
+                    {rec.cid10&&<span style={{ marginLeft:"0.5rem", background:"#ede9fe", color:"#6d28d9", borderRadius:"6px", padding:"0.1rem 0.45rem", fontSize:"0.7rem", fontWeight:"700" }}>{rec.cid10.split("–")[0].trim()}</span>}
+                  </div>
+                </div>
+                {canEdit(rec)&&<div style={{ display:"flex", gap:"0.3rem" }}>
+                  <Btn sm variant="ghost" onClick={()=>openForm(rec)}>✏️</Btn>
+                  <Btn sm variant="danger" onClick={()=>{ if(confirm("Excluir anotação?")) onDelete(rec.id); }}>🗑️</Btn>
+                </div>}
+              </div>
+              {rec.queixa&&<div style={{ marginBottom:"0.55rem" }}><div style={{ fontSize:"0.68rem", color:"#94a3b8", fontWeight:"700", textTransform:"uppercase", marginBottom:"0.15rem" }}>Queixa / Demanda</div><div style={{ fontSize:"0.83rem", color:"#374151" }}>{rec.queixa}</div></div>}
+              <div style={{ marginBottom:"0.55rem" }}><div style={{ fontSize:"0.68rem", color:"#94a3b8", fontWeight:"700", textTransform:"uppercase", marginBottom:"0.15rem" }}>Evolução clínica</div><div style={{ fontSize:"0.83rem", color:"#374151", whiteSpace:"pre-wrap" }}>{rec.evolucao}</div></div>
+              {rec.conduta&&<div style={{ marginBottom:"0.55rem" }}><div style={{ fontSize:"0.68rem", color:"#94a3b8", fontWeight:"700", textTransform:"uppercase", marginBottom:"0.15rem" }}>Conduta / Intervenção</div><div style={{ fontSize:"0.83rem", color:"#374151" }}>{rec.conduta}</div></div>}
+              {rec.obs&&<div style={{ background:"#fffbeb", borderRadius:"8px", padding:"0.55rem 0.8rem" }}><div style={{ fontSize:"0.68rem", color:"#92400e", fontWeight:"700", textTransform:"uppercase", marginBottom:"0.15rem" }}>Observações internas</div><div style={{ fontSize:"0.8rem", color:"#78350f" }}>{rec.obs}</div></div>}
+            </div>
+          ))
+        }
+      </>) : (
+        <div style={{ display:"flex", flexDirection:"column", gap:"1rem" }}>
+          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"1rem" }}>
+            <Input label="Data da sessão *" type="date" value={fd.date||""} onChange={e=>setFd({...fd,date:e.target.value})} />
+            <Sel label="Psicólogo *" value={fd.psychologistId||""} onChange={e=>setFd({...fd,psychologistId:e.target.value})} disabled={!isAdmin}>
+              <option value="">Selecione...</option>
+              {users.filter(u=>u.role==="psicologo"||u.role==="admin").map(u=><option key={u.id} value={u.id}>{u.name}</option>)}
+            </Sel>
+          </div>
+          <Sel label="CID-10 (opcional)" value={fd.cid10||""} onChange={e=>setFd({...fd,cid10:e.target.value})}>
+            <option value="">Sem CID definido</option>
+            {CID10.map(c=><option key={c} value={c}>{c}</option>)}
+          </Sel>
+          <Txt label="Queixa / Demanda" value={fd.queixa||""} onChange={e=>setFd({...fd,queixa:e.target.value})} rows={2} placeholder="Motivo de consulta..." />
+          <Txt label="Evolução clínica *" value={fd.evolucao||""} onChange={e=>setFd({...fd,evolucao:e.target.value})} rows={5} placeholder="Estado emocional, conteúdo da sessão, cognições, comportamentos..." />
+          <Txt label="Conduta / Intervenção" value={fd.conduta||""} onChange={e=>setFd({...fd,conduta:e.target.value})} rows={3} placeholder="Técnicas utilizadas, tarefas, encaminhamentos..." />
+          <Txt label="Observações internas" value={fd.obs||""} onChange={e=>setFd({...fd,obs:e.target.value})} rows={2} placeholder="Notas internas, hipóteses, alertas..." style={{ background:"#fffbeb" }} />
+          {err&&<div style={{ color:"#ef4444", fontSize:"0.83rem", background:"#fef2f2", borderRadius:"8px", padding:"0.55rem 0.85rem" }}>{err}</div>}
+          <div style={{ display:"flex", gap:"0.75rem", justifyContent:"flex-end" }}>
+            <Btn variant="ghost" onClick={closeForm}>Cancelar</Btn>
+            <Btn onClick={submit}>{editRec?"Salvar alterações":"Registrar sessão"}</Btn>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// ── CONFIGURAÇÕES ────────────────────────────────────────────
+function Configuracoes({ config, saveConfig }) {
+  const [cfFd, setCfFd] = useState({...config});
+  const [cfOk, setCfOk] = useState(false);
+  const [newConv, setNewConv] = useState("");
+  const [pkgModal, setPkgModal] = useState(null);
+  const [pkgFd, setPkgFd] = useState({});
+
+  const saveAll = async () => {
+    await saveConfig(cfFd);
+    setCfOk(true);
+    setTimeout(()=>setCfOk(false), 2500);
+  };
+  const addConv = () => {
+    const v = newConv.trim();
+    if(!v || cfFd.convenios.includes(v)) return;
+    setCfFd({...cfFd, convenios:[...cfFd.convenios, v]});
+    setNewConv("");
+  };
+  const removeConv = (c) => setCfFd({...cfFd, convenios:cfFd.convenios.filter(x=>x!==c)});
+  const savePkg = () => {
+    if(!pkgFd.name||!pkgFd.value) return;
+    const pkg = {...pkgFd, id:pkgFd.id||"pkg-"+Date.now(), value:Number(pkgFd.value)};
+    const updated = pkgModal==="new" ? [...cfFd.pacotes, pkg] : cfFd.pacotes.map(p=>p.id===pkg.id?pkg:p);
+    setCfFd({...cfFd, pacotes:updated});
+    setPkgModal(null); setPkgFd({});
+  };
+  const removePkg = (id) => setCfFd({...cfFd, pacotes:cfFd.pacotes.filter(p=>p.id!==id)});
+
+  const sec = (icon, title) => (
+    <div style={{ fontSize:"0.72rem", fontWeight:"700", color:"#94a3b8", textTransform:"uppercase", letterSpacing:"0.06em", marginBottom:"0.85rem", display:"flex", alignItems:"center", gap:"0.4rem" }}>
+      <span>{icon}</span>{title}
+    </div>
+  );
+  const card = { background:"white", borderRadius:"16px", padding:"1.5rem", boxShadow:"0 1px 8px rgba(0,0,0,0.06)", marginBottom:"1.25rem" };
+
+  return (
+    <div style={{ maxWidth:"760px" }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:"2rem" }}>
+        <div>
+          <h1 style={{ fontSize:"1.7rem", fontWeight:"800", color:DARK, margin:"0 0 0.25rem" }}>⚙️ Configurações</h1>
+          <p style={{ color:"#64748b", fontSize:"0.88rem" }}>Dados da clínica, horários, convênios e pacotes</p>
+        </div>
+        <div style={{ display:"flex", gap:"0.75rem", alignItems:"center" }}>
+          {cfOk&&<span style={{ color:"#065f46", fontSize:"0.82rem", fontWeight:"700" }}>✅ Salvo!</span>}
+          <Btn onClick={saveAll}>💾 Salvar tudo</Btn>
+        </div>
+      </div>
+
+      {/* Identidade */}
+      <div style={card}>
+        {sec("🏥","Identidade da clínica")}
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"1rem" }}>
+          <div style={{ gridColumn:"1/-1" }}><Input label="Nome da clínica *" type="text" value={cfFd.nome||""} onChange={e=>setCfFd({...cfFd,nome:e.target.value})} /></div>
+          <Input label="CNPJ" type="text" value={cfFd.cnpj||""} onChange={e=>setCfFd({...cfFd,cnpj:e.target.value})} placeholder="00.000.000/0000-00" />
+          <Input label="Telefone" type="text" value={cfFd.telefone||""} onChange={e=>setCfFd({...cfFd,telefone:e.target.value})} />
+          <Input label="E-mail" type="email" value={cfFd.email||""} onChange={e=>setCfFd({...cfFd,email:e.target.value})} />
+          <div style={{ gridColumn:"1/-1" }}><Input label="Endereço completo" type="text" value={cfFd.endereco||""} onChange={e=>setCfFd({...cfFd,endereco:e.target.value})} placeholder="Rua, número, bairro, cidade, CEP" /></div>
+        </div>
+      </div>
+
+      {/* Identidade visual */}
+      <div style={card}>
+        {sec("🎨","Identidade visual")}
+        <div style={{ display:"flex", gap:"2rem", alignItems:"flex-start", flexWrap:"wrap" }}>
+          <div>
+            <div style={{ fontSize:"0.78rem", fontWeight:"600", color:"#64748b", textTransform:"uppercase", marginBottom:"0.6rem" }}>Cor principal</div>
+            <div style={{ display:"flex", alignItems:"center", gap:"0.75rem" }}>
+              <input type="color" value={cfFd.cor||"#2d9e6b"} onChange={e=>setCfFd({...cfFd,cor:e.target.value})}
+                style={{ width:"48px", height:"48px", borderRadius:"12px", border:"2px solid #e2e8f0", cursor:"pointer", padding:"2px" }} />
+              <div>
+                <div style={{ fontWeight:"700", color:DARK }}>{cfFd.cor||"#2d9e6b"}</div>
+                <div style={{ fontSize:"0.75rem", color:"#94a3b8" }}>Clique para alterar</div>
+              </div>
+              <div style={{ width:"48px", height:"48px", borderRadius:"12px", background:cfFd.cor||"#2d9e6b", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1.5rem" }}>{cfFd.emoji||"🧠"}</div>
+            </div>
+          </div>
+          <div style={{ flex:1, minWidth:"240px" }}>
+            <div style={{ fontSize:"0.78rem", fontWeight:"600", color:"#64748b", textTransform:"uppercase", marginBottom:"0.6rem" }}>Ícone / Logo</div>
+            <div style={{ display:"flex", gap:"0.4rem", flexWrap:"wrap" }}>
+              {EMOJIS_CLINICA.map(em=>(
+                <button key={em} onClick={()=>setCfFd({...cfFd,emoji:em})}
+                  style={{ width:"40px", height:"40px", borderRadius:"10px", border:`2px solid ${cfFd.emoji===em?(cfFd.cor||GREEN):"#e2e8f0"}`, background:cfFd.emoji===em?(cfFd.cor||GREEN)+"14":"white", fontSize:"1.2rem", cursor:"pointer" }}>
+                  {em}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Horários */}
+      <div style={card}>
+        {sec("🕐","Horário de funcionamento")}
+        <div style={{ background:"#f0fdf4", borderRadius:"12px", padding:"1rem", marginBottom:"1rem" }}>
+          <div style={{ fontWeight:"700", color:DARK, fontSize:"0.85rem", marginBottom:"0.75rem" }}>Segunda a Sexta</div>
+          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr 1fr", gap:"0.75rem" }}>
+            <Input label="Abertura" type="time" value={cfFd.horarios?.semanaInicio||"08:00"} onChange={e=>setCfFd({...cfFd,horarios:{...cfFd.horarios,semanaInicio:e.target.value}})} />
+            <Input label="Manhã até" type="time" value={cfFd.horarios?.manhaFim||"13:00"} onChange={e=>setCfFd({...cfFd,horarios:{...cfFd.horarios,manhaFim:e.target.value}})} />
+            <Input label="Tarde desde" type="time" value={cfFd.horarios?.tardeInicio||"14:00"} onChange={e=>setCfFd({...cfFd,horarios:{...cfFd.horarios,tardeInicio:e.target.value}})} />
+            <Input label="Fechamento" type="time" value={cfFd.horarios?.semanaFim||"20:00"} onChange={e=>setCfFd({...cfFd,horarios:{...cfFd.horarios,semanaFim:e.target.value}})} />
+          </div>
+        </div>
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"1rem", marginBottom:"1rem" }}>
+          <div style={{ background:"#fffbeb", borderRadius:"12px", padding:"1rem" }}>
+            <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"0.75rem" }}>
+              <div style={{ fontWeight:"700", color:DARK, fontSize:"0.85rem" }}>Sábado</div>
+              <div style={{ display:"flex", alignItems:"center", gap:"0.5rem", cursor:"pointer" }} onClick={()=>setCfFd({...cfFd,horarios:{...cfFd.horarios,sabadoAtivo:!cfFd.horarios?.sabadoAtivo}})}>
+                <div style={{ width:"32px", height:"18px", borderRadius:"20px", background:cfFd.horarios?.sabadoAtivo?"#f59e0b":"#cbd5e1", position:"relative" }}>
+                  <div style={{ position:"absolute", top:"2px", left:cfFd.horarios?.sabadoAtivo?"16px":"2px", width:"14px", height:"14px", borderRadius:"50%", background:"white", transition:"left 0.2s" }} />
+                </div>
+              </div>
+            </div>
+            {cfFd.horarios?.sabadoAtivo
+              ? <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"0.5rem" }}>
+                  <Input label="Abertura" type="time" value={cfFd.horarios?.sabadoInicio||"08:00"} onChange={e=>setCfFd({...cfFd,horarios:{...cfFd.horarios,sabadoInicio:e.target.value}})} />
+                  <Input label="Fechamento" type="time" value={cfFd.horarios?.sabadoFim||"15:00"} onChange={e=>setCfFd({...cfFd,horarios:{...cfFd.horarios,sabadoFim:e.target.value}})} />
+                </div>
+              : <div style={{ color:"#94a3b8", fontSize:"0.82rem" }}>Fechado</div>
+            }
+          </div>
+          <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"1rem" }}>
+            <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+              <div style={{ fontWeight:"700", color:DARK, fontSize:"0.85rem" }}>Domingo</div>
+              <div style={{ display:"flex", alignItems:"center", gap:"0.5rem", cursor:"pointer" }} onClick={()=>setCfFd({...cfFd,horarios:{...cfFd.horarios,domingoAtivo:!cfFd.horarios?.domingoAtivo}})}>
+                <div style={{ width:"32px", height:"18px", borderRadius:"20px", background:cfFd.horarios?.domingoAtivo?"#6366f1":"#cbd5e1", position:"relative" }}>
+                  <div style={{ position:"absolute", top:"2px", left:cfFd.horarios?.domingoAtivo?"16px":"2px", width:"14px", height:"14px", borderRadius:"50%", background:"white", transition:"left 0.2s" }} />
+                </div>
+              </div>
+            </div>
+            <div style={{ color:"#94a3b8", fontSize:"0.82rem", marginTop:"0.5rem" }}>{cfFd.horarios?.domingoAtivo?"Aberto":"Fechado"} aos domingos</div>
+          </div>
+        </div>
+        <div style={{ background:"#e0f2fe", borderRadius:"10px", padding:"0.65rem 0.9rem", fontSize:"0.78rem", color:"#0369a1" }}>
+          ℹ️ Seg–Sex: {cfFd.horarios?.semanaInicio||"08:00"} às {cfFd.horarios?.manhaFim||"13:00"} (manhã) · {cfFd.horarios?.tardeInicio||"14:00"} às {cfFd.horarios?.semanaFim||"20:00"} (tarde)
+          {cfFd.horarios?.sabadoAtivo&&<> · Sáb: {cfFd.horarios?.sabadoInicio||"08:00"} às {cfFd.horarios?.sabadoFim||"15:00"}</>}
+        </div>
+      </div>
+
+      {/* Convênios */}
+      <div style={card}>
+        {sec("🏥","Convênios / Planos de saúde")}
+        <div style={{ display:"flex", flexWrap:"wrap", gap:"0.5rem", marginBottom:"1rem" }}>
+          {cfFd.convenios?.map(c=>(
+            <div key={c} style={{ display:"flex", alignItems:"center", gap:"0.4rem", padding:"0.35rem 0.75rem", background:"#f0fdf4", border:"1.5px solid #bbf7d0", borderRadius:"20px" }}>
+              <span style={{ fontWeight:"700", color:"#065f46", fontSize:"0.82rem" }}>{c}</span>
+              <button onClick={()=>removeConv(c)} style={{ border:"none", background:"none", cursor:"pointer", color:"#ef4444", fontSize:"0.8rem", padding:0, lineHeight:1 }}>✕</button>
+            </div>
+          ))}
+        </div>
+        <div style={{ display:"flex", gap:"0.6rem" }}>
+          <input value={newConv} onChange={e=>setNewConv(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addConv()}
+            placeholder="Nome do convênio..." style={{ flex:1, padding:"0.6rem 0.85rem", border:"1.5px solid #e2e8f0", borderRadius:"10px", fontSize:"0.88rem", outline:"none", fontFamily:"inherit" }} />
+          <Btn sm onClick={addConv}>+ Adicionar</Btn>
+        </div>
+      </div>
+
+      {/* Pacotes */}
+      <div style={card}>
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"1rem" }}>
+          {sec("📦","Pacotes / Planos")}
+          <Btn sm onClick={()=>{ setPkgFd({id:"",name:"",desc:"",value:""}); setPkgModal("new"); }}>+ Novo pacote</Btn>
+        </div>
+        <div style={{ display:"flex", flexDirection:"column", gap:"0.6rem" }}>
+          {cfFd.pacotes?.map(p=>(
+            <div key={p.id} style={{ display:"flex", alignItems:"center", gap:"1rem", padding:"0.85rem 1rem", background:"#f8fafc", borderRadius:"10px", border:"1.5px solid #e2e8f0" }}>
+              <div style={{ flex:1 }}>
+                <div style={{ fontWeight:"700", color:DARK, fontSize:"0.88rem" }}>{p.name}</div>
+                <div style={{ color:"#64748b", fontSize:"0.76rem" }}>{p.desc}</div>
+              </div>
+              <div style={{ fontWeight:"800", color:"#d97706", fontSize:"1rem" }}>R$ {Number(p.value).toLocaleString("pt-BR")}</div>
+              <Btn sm variant="ghost" onClick={()=>{ setPkgFd({...p}); setPkgModal(p); }}>✏️</Btn>
+              <Btn sm variant="danger" onClick={()=>removePkg(p.id)}>🗑️</Btn>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Modal pacote */}
+      {pkgModal&&(
+        <div style={{ position:"fixed", inset:0, background:"rgba(15,32,39,0.72)", display:"flex", alignItems:"center", justifyContent:"center", zIndex:1200, padding:"1rem" }}>
+          <div style={{ background:"white", borderRadius:"20px", padding:"2rem", width:"100%", maxWidth:"440px", boxShadow:"0 30px 80px rgba(0,0,0,0.28)" }}>
+            <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"1.25rem" }}>
+              <h2 style={{ margin:0, fontSize:"1.05rem", color:DARK, fontWeight:"700" }}>{pkgModal==="new"?"Novo Pacote":"Editar Pacote"}</h2>
+              <button onClick={()=>setPkgModal(null)} style={{ width:"28px", height:"28px", borderRadius:"8px", border:"none", background:"#f1f5f9", cursor:"pointer" }}>✕</button>
+            </div>
+            <div style={{ display:"flex", flexDirection:"column", gap:"0.85rem" }}>
+              <Input label="Nome do pacote *" type="text" value={pkgFd.name||""} onChange={e=>setPkgFd({...pkgFd,name:e.target.value})} />
+              <Input label="Descrição" type="text" value={pkgFd.desc||""} onChange={e=>setPkgFd({...pkgFd,desc:e.target.value})} placeholder="Ex: 4 sessões/mês" />
+              <Input label="Valor (R$) *" type="number" value={pkgFd.value||""} onChange={e=>setPkgFd({...pkgFd,value:e.target.value})} placeholder="0,00" />
+              <div style={{ display:"flex", gap:"0.6rem", justifyContent:"flex-end" }}>
+                <Btn variant="ghost" onClick={()=>setPkgModal(null)}>Cancelar</Btn>
+                <Btn onClick={savePkg}>Salvar</Btn>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── PERFIL ───────────────────────────────────────────────────
+function Perfil({ currentUser, users, saveUsers, setCurrentUser, isAdmin }) {
+  const [fd, setFd] = useState({ name:currentUser.name, email:currentUser.email||"", phone:currentUser.phone||"", crp:currentUser.crp||"", currentPass:"", newPass:"", confirmPass:"" });
+  const [err, setErr] = useState("");
+  const [ok, setOk] = useState(false);
+  const isPs = currentUser.role==="psicologo";
+
+  const save = async () => {
+    setErr(""); setOk(false);
+    if(!fd.name){ setErr("Nome é obrigatório."); return; }
+    if(fd.newPass) {
+      if(fd.newPass !== fd.confirmPass){ setErr("As senhas não coincidem."); return; }
+      if(!fd.currentPass){ setErr("Informe a senha atual para alterá-la."); return; }
+      if(fd.currentPass !== currentUser.password){ setErr("Senha atual incorreta."); return; }
+    }
+    const updated = {...currentUser, name:fd.name, email:fd.email||currentUser.email, phone:fd.phone||"", crp:fd.crp||"",
+      ...(fd.newPass?{password:fd.newPass}:{})};
+    await saveUsers(users.map(u=>u.id===currentUser.id?updated:u));
+    setCurrentUser(updated);
+    setOk(true);
+    setFd(f=>({...f, currentPass:"", newPass:"", confirmPass:""}));
+  };
+
+  const sec = (title) => <div style={{ fontSize:"0.72rem", fontWeight:"700", color:"#94a3b8", textTransform:"uppercase", letterSpacing:"0.06em", marginBottom:"0.85rem" }}>{title}</div>;
+
+  return (
+    <div style={{ maxWidth:"640px" }}>
+      <h1 style={{ fontSize:"1.7rem", fontWeight:"800", color:DARK, margin:"0 0 0.25rem" }}>{isAdmin?"Perfil do Administrador":"Meu Perfil"}</h1>
+      <p style={{ color:"#64748b", fontSize:"0.88rem", marginBottom:"2rem" }}>Edite seus dados e altere sua senha</p>
+
+      <div style={{ display:"flex", alignItems:"center", gap:"1.25rem", marginBottom:"2rem", padding:"1.25rem 1.5rem", background:"white", borderRadius:"16px", boxShadow:"0 1px 8px rgba(0,0,0,0.06)" }}>
+        <div style={{ width:"64px", height:"64px", borderRadius:"50%", background:`linear-gradient(135deg,${GREEN},#1a7a52)`, display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1.8rem", flexShrink:0 }}>
+          {isAdmin?"👑":"👨‍⚕️"}
+        </div>
+        <div>
+          <div style={{ fontWeight:"800", color:DARK, fontSize:"1.05rem" }}>{currentUser.name}</div>
+          <div style={{ color:"#64748b", fontSize:"0.82rem", marginTop:"0.2rem" }}>{currentUser.email}</div>
+          <div style={{ marginTop:"0.35rem" }}>
+            <span style={{ fontSize:"0.7rem", padding:"0.2rem 0.6rem", borderRadius:"20px", background:isAdmin?"#fef3c7":"#d1fae5", color:isAdmin?"#92400e":"#065f46", fontWeight:"700" }}>
+              {isAdmin?"Administrador":`CRP ${currentUser.crp||"–"}`}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ background:"white", borderRadius:"16px", padding:"1.5rem", boxShadow:"0 1px 8px rgba(0,0,0,0.06)", marginBottom:"1.25rem" }}>
+        {sec("👤 Dados pessoais")}
+        <div style={{ display:"flex", flexDirection:"column", gap:"1rem" }}>
+          <Input label="Nome completo *" type="text" value={fd.name} onChange={e=>{setErr("");setOk(false);setFd({...fd,name:e.target.value});}} />
+          <Input label="E-mail" type="email" value={fd.email} onChange={e=>{setErr("");setOk(false);setFd({...fd,email:e.target.value});}} />
+          <Input label="Telefone / WhatsApp" type="text" value={fd.phone} onChange={e=>setFd({...fd,phone:e.target.value})} />
+          {isPs&&<Input label="CRP" type="text" value={fd.crp} onChange={e=>setFd({...fd,crp:e.target.value})} placeholder="ex: 15/0000" />}
+        </div>
+      </div>
+
+      <div style={{ background:"white", borderRadius:"16px", padding:"1.5rem", boxShadow:"0 1px 8px rgba(0,0,0,0.06)", marginBottom:"1.25rem" }}>
+        {sec("🔑 Alterar senha")}
+        <div style={{ display:"flex", flexDirection:"column", gap:"1rem" }}>
+          <Input label="Senha atual" type="password" value={fd.currentPass} onChange={e=>{setErr("");setOk(false);setFd({...fd,currentPass:e.target.value});}} placeholder="Digite a senha atual..." />
+          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"1rem" }}>
+            <Input label="Nova senha" type="password" value={fd.newPass} onChange={e=>{setErr("");setOk(false);setFd({...fd,newPass:e.target.value});}} placeholder="Mínimo 6 caracteres" />
+            <Input label="Confirmar nova senha" type="password" value={fd.confirmPass} onChange={e=>{setErr("");setOk(false);setFd({...fd,confirmPass:e.target.value});}} placeholder="Repita a nova senha" />
+          </div>
+          <div style={{ fontSize:"0.78rem", color:"#94a3b8", background:"#f8fafc", borderRadius:"8px", padding:"0.6rem 0.85rem" }}>
+            💡 Deixe os campos de senha em branco para manter a senha atual.
+          </div>
+        </div>
+      </div>
+
+      {err&&<div style={{ color:"#ef4444", fontSize:"0.83rem", background:"#fef2f2", borderRadius:"10px", padding:"0.75rem 1rem", marginBottom:"1rem" }}>⚠️ {err}</div>}
+      {ok&&<div style={{ color:"#065f46", fontSize:"0.83rem", background:"#d1fae5", borderRadius:"10px", padding:"0.75rem 1rem", marginBottom:"1rem" }}>✅ Perfil atualizado com sucesso!</div>}
+      <Btn onClick={save} style={{ width:"100%", padding:"0.9rem" }}>💾 Salvar alterações</Btn>
+    </div>
+  );
+}
+
+// ── DASHBOARD ────────────────────────────────────────────────
+function Dashboard({ appointments, patients, users, records }) {
+  const psychologists = users.filter(u=>u.role==="psicologo");
+  const today = new Date();
+  const currentYear = today.getFullYear();
+
+  // Agendamentos por mês (ano atual)
+  const byMonth = useMemo(()=> MONTHS.map((m,i)=>({
+    mes: m,
+    total: appointments.filter(a=>{ const d=new Date(a.date+"T00:00:00"); return d.getFullYear()===currentYear && d.getMonth()===i; }).length,
+    realizados: appointments.filter(a=>{ const d=new Date(a.date+"T00:00:00"); return d.getFullYear()===currentYear && d.getMonth()===i && a.status==="realizado"; }).length,
+    cancelados: appointments.filter(a=>{ const d=new Date(a.date+"T00:00:00"); return d.getFullYear()===currentYear && d.getMonth()===i && a.status==="cancelado"; }).length,
+  })), [appointments, currentYear]);
+
+  // Por status
+  const byStatus = useMemo(()=>Object.entries(STATUS_LABEL).map(([k,v])=>({
+    name: v,
+    value: appointments.filter(a=>a.status===k).length,
+    color: STATUS[k]
+  })).filter(s=>s.value>0), [appointments]);
+
+  // Por psicólogo
+  const byPsycho = useMemo(()=> psychologists.map(p=>({
+    name: p.name.split(" ")[0],
+    sessoes: appointments.filter(a=>a.psychologistId===p.id).length,
+    realizadas: appointments.filter(a=>a.psychologistId===p.id&&a.status==="realizado").length,
+    pacientes: patients.filter(pt=>appointments.some(a=>a.patientId===pt.id&&a.psychologistId===p.id)).length,
+  })), [psychologists, appointments, patients]);
+
+  // Taxa cancelamento
+  const total = appointments.length;
+  const cancelados = appointments.filter(a=>a.status==="cancelado").length;
+  const realizados = appointments.filter(a=>a.status==="realizado").length;
+  const taxaCancelamento = total ? Math.round(cancelados/total*100) : 0;
+  const taxaRealizacao = total ? Math.round(realizados/total*100) : 0;
+
+  // Agendamentos hoje
+  const todayStr = today.toISOString().split("T")[0];
+  const hoje = appointments.filter(a=>a.date===todayStr).length;
+
+  // Sessões no mês atual
+  const mesAtual = appointments.filter(a=>{ const d=new Date(a.date+"T00:00:00"); return d.getFullYear()===currentYear && d.getMonth()===today.getMonth(); }).length;
+
+  // Próximos 7 dias
+  const next7 = appointments.filter(a=>{ const d=new Date(a.date+"T00:00:00"); const diff=(d-today)/(1000*60*60*24); return diff>=0&&diff<=7&&a.status!=="cancelado"; }).length;
+
+  const cardStyle = { background:"white", borderRadius:"16px", padding:"1.5rem", boxShadow:"0 1px 10px rgba(0,0,0,0.06)" };
+  const sectionTitle = { fontSize:"0.88rem", fontWeight:"700", color:DARK, marginBottom:"1.25rem", display:"flex", alignItems:"center", gap:"0.5rem" };
+
+  return (
+    <div>
+      <div style={{ marginBottom:"2rem" }}>
+        <h1 style={{ fontSize:"1.7rem", fontWeight:"800", color:DARK, margin:"0 0 0.3rem" }}>Dashboard</h1>
+        <p style={{ color:"#64748b", margin:0, fontSize:"0.88rem" }}>Visão geral da clínica — {MONTHS_FULL[today.getMonth()]} {today.getFullYear()}</p>
+      </div>
+
+      {/* KPIs */}
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))", gap:"1rem", marginBottom:"2rem" }}>
+        <MetricCard label="Pacientes" value={patients.length} icon="👥" color="#2d9e6b" sub={psychologists.length+" psicólogos"} />
+        <MetricCard label="Total de sessões" value={total} icon="📅" color="#6366f1" sub={"Registradas no sistema"} />
+        <MetricCard label="Hoje" value={hoje} icon="⏰" color="#f59e0b" sub={"agendamentos"} />
+        <MetricCard label="Próximos 7 dias" value={next7} icon="📆" color="#0891b2" sub={"confirmados + agendados"} />
+        <MetricCard label="Taxa de realização" value={taxaRealizacao+"%"} icon="✅" color="#10b981" sub={realizados+" sessões realizadas"} />
+        <MetricCard label="Taxa de cancelamento" value={taxaCancelamento+"%"} icon="❌" color="#ef4444" sub={cancelados+" cancelamentos"} />
+      </div>
+
+      {/* Gráficos linha 1: barras por mês + donut status */}
+      <div style={{ display:"grid", gridTemplateColumns:"2fr 1fr", gap:"1.5rem", marginBottom:"1.5rem" }}>
+        <div style={cardStyle}>
+          <div style={sectionTitle}>📊 Agendamentos por mês — {currentYear}</div>
+          {total===0
+            ? <div style={{ textAlign:"center", color:"#94a3b8", padding:"3rem 0" }}>Sem dados ainda.</div>
+            : <>
+              <div style={{ display:"flex", gap:"1rem", marginBottom:"0.75rem" }}>
+                <div style={{ display:"flex", alignItems:"center", gap:"0.4rem", fontSize:"0.75rem", color:"#64748b" }}><div style={{ width:"10px",height:"10px",borderRadius:"2px",background:"#6366f1" }}/> Realizados</div>
+                <div style={{ display:"flex", alignItems:"center", gap:"0.4rem", fontSize:"0.75rem", color:"#64748b" }}><div style={{ width:"10px",height:"10px",borderRadius:"2px",background:"#fca5a5" }}/> Cancelados</div>
+              </div>
+              <BarGroupSVG data={byMonth} keys={["realizados","cancelados"]} colors={["#6366f1","#fca5a5"]} nameKey="mes" height={220} />
+            </>
+          }
+        </div>
+        <div style={cardStyle}>
+          <div style={sectionTitle}>🎯 Status dos agendamentos</div>
+          {byStatus.length===0
+            ? <div style={{ textAlign:"center", color:"#94a3b8", padding:"3rem 0" }}>Sem dados ainda.</div>
+            : <>
+              <DonutSVG data={byStatus} />
+              <div style={{ display:"flex", flexDirection:"column", gap:"0.45rem", marginTop:"0.5rem" }}>
+                {byStatus.map(s=>(
+                  <div key={s.name} style={{ display:"flex", justifyContent:"space-between", alignItems:"center", fontSize:"0.78rem" }}>
+                    <div style={{ display:"flex", alignItems:"center", gap:"0.4rem" }}>
+                      <div style={{ width:"10px",height:"10px",borderRadius:"3px",background:s.color }}/>
+                      <span style={{ color:"#64748b" }}>{s.name}</span>
+                    </div>
+                    <span style={{ fontWeight:"700", color:DARK }}>{s.value}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          }
+        </div>
+      </div>
+
+      {/* Gráficos linha 2: por psicólogo + linha prontuário */}
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"1.5rem" }}>
+        <div style={cardStyle}>
+          <div style={sectionTitle}>👨‍⚕️ Desempenho por psicólogo</div>
+          {byPsycho.length===0
+            ? <div style={{ textAlign:"center", color:"#94a3b8", padding:"2rem 0" }}>Nenhum psicólogo cadastrado.</div>
+            : <>
+              <HBarSVG data={byPsycho} color={GREEN} height={200} />
+              <div style={{ marginTop:"0.75rem", display:"flex", flexDirection:"column", gap:"0.4rem" }}>
+                {byPsycho.map(p=>(
+                  <div key={p.name} style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"0.45rem 0.75rem", background:"#f8fafc", borderRadius:"8px" }}>
+                    <span style={{ fontWeight:"600", color:DARK, fontSize:"0.82rem" }}>{p.name}</span>
+                    <div style={{ display:"flex", gap:"1rem" }}>
+                      <span style={{ fontSize:"0.75rem", color:"#64748b" }}>{p.pacientes} pac.</span>
+                      <span style={{ fontSize:"0.75rem", color:GREEN, fontWeight:"700" }}>{p.sessoes} sessões</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          }
+        </div>
+        <div style={cardStyle}>
+          <div style={sectionTitle}>📋 Sessões em prontuário — {currentYear}</div>
+          {records.length===0
+            ? <div style={{ textAlign:"center", color:"#94a3b8", padding:"3rem 0" }}>Sem sessões registradas ainda.</div>
+            : <>
+              <LineSVG data={MONTHS.map((m,i)=>({ mes:m, sessoes:records.filter(r=>{ const d=new Date(r.date+"T00:00:00"); return d.getFullYear()===currentYear&&d.getMonth()===i; }).length }))} color="#6366f1" height={180} />
+              <div style={{ marginTop:"0.75rem", display:"grid", gridTemplateColumns:"1fr 1fr", gap:"0.75rem" }}>
+                <div style={{ background:"#f0fdf4", borderRadius:"10px", padding:"0.75rem 1rem" }}>
+                  <div style={{ fontSize:"0.7rem", color:"#15803d", fontWeight:"700", textTransform:"uppercase" }}>Total</div>
+                  <div style={{ fontSize:"1.5rem", fontWeight:"800", color:"#15803d" }}>{records.length}</div>
+                </div>
+                <div style={{ background:"#f5f3ff", borderRadius:"10px", padding:"0.75rem 1rem" }}>
+                  <div style={{ fontSize:"0.7rem", color:"#6d28d9", fontWeight:"700", textTransform:"uppercase" }}>Pacientes</div>
+                  <div style={{ fontSize:"1.5rem", fontWeight:"800", color:"#6d28d9" }}>{new Set(records.map(r=>r.patientId)).size}</div>
+                </div>
+              </div>
+            </>
+          }
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── APP PRINCIPAL ────────────────────────────────────────────
+function App() {
+  const [currentUser, setCurrentUser] = useState(null);
+  const [users, setUsers] = useState([]);
+  const [config, setConfig] = useState(DEFAULT_CONFIG);
+  const [patients, setPatients] = useState([]);
+  const [appointments, setAppointments] = useState([]);
+  const [records, setRecords] = useState([]);
+  const [tab, setTab] = useState("home");
+  const [loading, setLoading] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [email, setEmail] = useState(""); const [pass, setPass] = useState(""); const [loginErr, setLoginErr] = useState("");
+  const [calDate, setCalDate] = useState(new Date()); const [selDate, setSelDate] = useState(new Date());
+  const [modal, setModal] = useState(null); const [editItem, setEditItem] = useState(null); const [fd, setFd] = useState({}); const [formErr, setFormErr] = useState("");
+  const [prontuarioPat, setProntuarioPat] = useState(null);
+  const [anamnesePat, setAnamnesePat] = useState(null);
+  const [searchPat, setSearchPat] = useState("");
+  const [seriesAction, setSeriesAction] = useState(null);
+  const [agendaView, setAgendaView] = useState("mensal");
+  const [pfFd, setPfFd] = useState({});
+  const [pfErr, setPfErr] = useState("");
+  const [pfOk, setPfOk] = useState(false); // "mensal"|"semanal"|"dia"
+
+  useEffect(()=>{
+    (async()=>{
+      // Verificar sessão salva localmente (sem Supabase Auth)
+      const savedUser = loadLocal("eq_session", null);
+      if(savedUser){
+        // Carregar dados do Supabase
+        const [u, p, a, r] = await Promise.all([
+          DB.getUsers(), DB.getPatients(), DB.getAppointments(), DB.getRecords(),
+        ]);
+        const cfg = loadLocal("eq_config", DEFAULT_CONFIG);
+        setUsers(u.length ? u : [DEFAULT_ADMIN]);
+        setPatients(p); setAppointments(a); setRecords(r);
+        setConfig({...DEFAULT_CONFIG,...cfg, horarios:{...DEFAULT_CONFIG.horarios,...(cfg.horarios||{})}, convenios:cfg.convenios||DEFAULT_CONFIG.convenios, pacotes:cfg.pacotes||DEFAULT_CONFIG.pacotes});
+        setCurrentUser(savedUser);
+      }
+      setLoading(false);
+    })();
+  },[]);
+
+  // ── Funções de persistência → Supabase ──────────────────────
+  const saveUsers=async d=>{setUsers(d);}; // users gerenciados via upsertUser/deleteUser
+  const savePatients=async d=>{setPatients(d);}; // via upsertPatient/deletePatient
+  const saveApps=async d=>{setAppointments(d);}; // via DB.upsertAppointment
+  const saveRecs=async d=>{setRecords(d);}; // via DB.upsertRecord
+  const saveConfig=async d=>{setConfig(d);saveLocal("eq_config",d);};
+
+  useEffect(()=>{
+    const cor = config?.cor || GREEN;
+    document.documentElement.style.setProperty('--eq-accent', cor);
+    document.documentElement.style.setProperty('--eq-accent-grad', `linear-gradient(135deg,${cor},${cor}cc)`);
+    document.documentElement.style.setProperty('--eq-accent-18', cor+'18');
+    document.title = (config?.nome || "Clínica Equilibrium");
+  },[config?.cor, config?.nome]);
+
+  const psychologists=users.filter(u=>u.role==="psicologo");
+  const isAdmin=currentUser?.role==="admin";
+  const myApps=isAdmin?appointments:appointments.filter(a=>a.psychologistId===currentUser?.id);
+
+  const dayApps=date=>{ if(!date) return []; const ds=date.toISOString().split("T")[0]; return myApps.filter(a=>a.date===ds); };
+  const today=new Date();
+
+  const login=async()=>{
+    setLoginErr("Conectando...");
+    try {
+      // Login direto na tabela users — sem Supabase Auth (funciona em file://)
+      const { data: users_list, error } = await supabaseClient
+        .from('Usuários')
+        .select('*')
+        .eq('email', email)
+        .single();
+
+      if(error){
+        console.error("Supabase error:", error);
+        if(error.code === 'PGRST116'){
+          setLoginErr("E-mail não encontrado na tabela users.");
+        } else if(error.message?.includes('fetch') || error.message?.includes('Failed') || error.message?.includes('network')){
+          setLoginErr("CORS/Rede: " + error.message);
+        } else {
+          setLoginErr("Erro Supabase: " + error.code + " — " + error.message);
+        }
+        return;
+      }
+      if(!users_list){ setLoginErr("Usuário não encontrado."); return; }
+
+      // Verificar senha (campo password na tabela users)
+      if(users_list.password && users_list.password !== pass){
+        setLoginErr("Senha incorreta.");
+        return;
+      }
+
+      // Login OK — salvar sessão local
+      const u = users_list;
+      saveLocal("eq_session", u);
+      setCurrentUser(u);
+
+      // Carregar todos os dados
+      const [p, a, r, allU] = await Promise.all([
+        DB.getPatients(), DB.getAppointments(), DB.getRecords(), DB.getUsers()
+      ]);
+      setPatients(p); setAppointments(a); setRecords(r);
+      setUsers(allU.length ? allU : [u]);
+      setTab(u.role==="admin"?"dashboard":"agenda");
+      setLoginErr("");
+    } catch(e) {
+      console.error("Login exception:", e);
+      if(e.message?.includes('fetch') || e.message?.includes('Failed')){
+        setLoginErr("Sem conexão com o Supabase. Verifique a internet.");
+      } else {
+        setLoginErr("Erro: " + e.message);
+      }
+    }
+  };
+  const logout=async()=>{
+    saveLocal("eq_session", null);
+    setCurrentUser(null); setEmail(""); setPass("");
+    setUsers([]); setPatients([]); setAppointments([]); setRecords([]);
+  };
+
+  const openModal=(type,item=null)=>{ setModal(type);setEditItem(item);setFormErr(""); if(item)setFd({...item}); else{ if(type==="appointment")setFd({date:selDate?.toISOString().split("T")[0]||"",psychologistId:isAdmin?"":currentUser?.id,status:"agendado",recurring:false,duracao:"1 hora"}); else setFd({}); }};
+  const closeModal=()=>{setModal(null);setEditItem(null);setFd({});setFormErr("");};
+
+  const savePsycho=async()=>{
+    if(!fd.name||!fd.email||(!editItem&&!fd.password)){setFormErr("Preencha nome, e-mail e senha.");return;}
+    if(!editItem&&users.find(u=>u.email===fd.email)){setFormErr("E-mail já cadastrado.");return;}
+    if(editItem){
+      const updated=users.map(u=>u.id===editItem.id?{...u,...fd}:u);
+      await DB.upsertUser({...editItem,...fd});
+      setUsers(updated);
+    } else {
+      // Criar usuário no Supabase Auth + perfil na tabela users
+      const { data: authData, error: authErr } = await supabaseClient.auth.admin ?
+        { data: null, error: { message: 'Use o painel Supabase para criar usuários Auth' } } :
+        await supabaseClient.auth.signUp({ email: fd.email, password: fd.password });
+      const newUser = { ...fd, id: Date.now().toString(), role: "psicologo" };
+      await DB.upsertUser(newUser);
+      setUsers([...users, newUser]);
+    }
+    closeModal();
+  };
+  const delPsycho=async id=>{
+    if(!confirm("Excluir psicólogo?"))return;
+    await DB.deleteUser(id);
+    const newApps = appointments.filter(a=>a.psychologistId!==id);
+    await Promise.all(appointments.filter(a=>a.psychologistId===id).map(a=>DB.deleteAppointment(a.id)));
+    setUsers(users.filter(u=>u.id!==id));
+    setAppointments(newApps);
+  };
+  const savePat=async()=>{
+    if(!fd.name){setFormErr("Nome é obrigatório.");return;}
+    if(editItem){
+      const updated={...editItem,...fd};
+      await DB.upsertPatient(updated);
+      setPatients(patients.map(p=>p.id===editItem.id?updated:p));
+    } else {
+      const newPat={...fd,id:Date.now().toString()};
+      await DB.upsertPatient(newPat);
+      setPatients([...patients,newPat]);
+    }
+    closeModal();
+  };
+  const delPat=async id=>{
+    if(!confirm("Excluir paciente?"))return;
+    await DB.deletePatient(id);
+    setPatients(patients.filter(p=>p.id!==id));
+  };
+  const saveApp=async()=>{
+    if(!fd.patientId||!fd.psychologistId||!fd.date||!fd.time){setFormErr("Preencha todos os campos.");return;}
+    if(editItem){
+      const scope=editItem._editScope;
+      const base={patientId:fd.patientId,psychologistId:fd.psychologistId,time:fd.time,status:fd.status,notes:fd.notes||"",duracao:fd.duracao};
+      if(scope==="following"&&editItem.seriesId){
+        const updated=appointments.map(a=>(a.seriesId===editItem.seriesId&&a.date>=editItem.date)?{...a,...base}:a);
+        await DB.updateAppointmentsByScope(editItem.seriesId, editItem.date, base);
+        setAppointments(updated);
+      } else if(scope==="all"&&editItem.seriesId){
+        const updated=appointments.map(a=>a.seriesId===editItem.seriesId?{...a,...base}:a);
+        await DB.updateAllInSeries(editItem.seriesId, base);
+        setAppointments(updated);
+      } else {
+        const updated={...editItem,...fd};
+        await DB.upsertAppointment(updated);
+        setAppointments(appointments.map(a=>a.id===editItem.id?updated:a));
+      }
+    } else if(fd.recurring){
+      const seriesId="series-"+Date.now();
+      const newApps=[];
+      const cur=new Date(fd.date+"T00:00:00");
+      for(let i=0;i<SERIES_WEEKS;i++){
+        newApps.push({patientId:fd.patientId,psychologistId:fd.psychologistId,time:fd.time,status:"agendado",notes:fd.notes||"",duracao:fd.duracao,seriesId,id:`${Date.now()}-${i}`,date:cur.toISOString().split("T")[0]});
+        cur.setDate(cur.getDate()+7);
+      }
+      await DB.upsertManyAppointments(newApps);
+      setAppointments([...appointments,...newApps]);
+    } else {
+      const newApp={...fd,id:Date.now().toString()};
+      await DB.upsertAppointment(newApp);
+      setAppointments([...appointments,newApp]);
+    }
+    closeModal();
+  };
+  const handleDelApp=(app)=>{
+    if(app.seriesId){setSeriesAction({type:"delete",app});}
+    else{
+      if(!confirm("Excluir agendamento?"))return;
+      DB.deleteAppointment(app.id);
+      setAppointments(appointments.filter(a=>a.id!==app.id));
+    }
+  };
+  const handleEditApp=(app)=>{
+    if(app.seriesId){setSeriesAction({type:"edit",app});}
+    else{openModal("appointment",app);}
+  };
+  const executeSeriesAction=async(scope)=>{
+    const{type,app}=seriesAction;setSeriesAction(null);
+    if(type==="delete"){
+      if(scope==="single"){
+        await DB.deleteAppointment(app.id);
+        setAppointments(appointments.filter(a=>a.id!==app.id));
+      } else if(scope==="following"){
+        const toDelete=appointments.filter(a=>a.seriesId===app.seriesId&&a.date>=app.date);
+        await Promise.all(toDelete.map(a=>DB.deleteAppointment(a.id)));
+        setAppointments(appointments.filter(a=>!(a.seriesId===app.seriesId&&a.date>=app.date)));
+      } else {
+        await DB.deleteAppointmentsBySeries(app.seriesId);
+        setAppointments(appointments.filter(a=>a.seriesId!==app.seriesId));
+      }
+    } else {
+      openModal("appointment",{...app,_editScope:scope});
+    }
+  };
+  const saveRecord=async(editRec,data)=>{
+    if(editRec){
+      const updated={...editRec,...data};
+      await DB.upsertRecord(updated);
+      setRecords(records.map(r=>r.id===editRec.id?updated:r));
+    } else {
+      const newRec={...data,id:Date.now().toString(),patientId:prontuarioPat.id};
+      await DB.upsertRecord(newRec);
+      setRecords([...records,newRec]);
+    }
+  };
+  const delRecord=async id=>{
+    await DB.deleteRecord(id);
+    setRecords(records.filter(r=>r.id!==id));
+  };
+  const saveAnamnese=async(data)=>{
+    const updated=patients.map(p=>p.id===anamnesePat.id?{...p,anamnese:data}:p);
+    const pat=patients.find(p=>p.id===anamnesePat.id);
+    if(pat){ await DB.upsertPatient({...pat,anamnese:data}); }
+    setPatients(updated);
+    setAnamnesePat(prev=>({...prev,anamnese:data}));
+  };
+
+  const getCalDays=()=>{ const y=calDate.getFullYear(),m=calDate.getMonth(); const first=new Date(y,m,1).getDay(); const total=new Date(y,m+1,0).getDate(); const days=[]; for(let i=0;i<first;i++)days.push(null); for(let d=1;d<=total;d++)days.push(new Date(y,m,d)); return days; };
+  const getWeekStart=(date)=>{ const d=new Date(date); const day=d.getDay(); const diff=day===0?-6:1-day; d.setDate(d.getDate()+diff); d.setHours(0,0,0,0); return d; };
+  const getWeekDays=(anchor)=>{ const mon=getWeekStart(anchor); return Array.from({length:6},(_,i)=>{ const d=new Date(mon); d.setDate(d.getDate()+i); return d; }); };
+
+  const visPats=isAdmin?patients:patients.filter(p=>appointments.some(a=>a.patientId===p.id&&a.psychologistId===currentUser?.id));
+  const filtPats=visPats.filter(p=>p.name.toLowerCase().includes(searchPat.toLowerCase())||(p.cpf&&p.cpf.includes(searchPat)));
+
+  if(loading) return <div style={{ display:"flex", alignItems:"center", justifyContent:"center", height:"100vh", background:"#0f2027", color:"white", flexDirection:"column", gap:"1rem", fontFamily:"sans-serif" }}><div style={{ width:"48px", height:"48px", borderRadius:"12px", background:`linear-gradient(135deg,${GREEN},#1a7a52)`, display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1.6rem" }}>🧠</div><span style={{ opacity:0.5, fontSize:"0.9rem" }}>Carregando...</span></div>;
+
+  if(!currentUser) return (
+    <div style={{ minHeight:"100vh", background:"linear-gradient(135deg,#0f2027,#203a43,#2c5364)", display:"flex", alignItems:"center", justifyContent:"center", padding:"1rem" }}>
+      <div style={{ background:"rgba(255,255,255,0.06)", backdropFilter:"blur(24px)", border:"1px solid rgba(255,255,255,0.1)", borderRadius:"24px", padding:"3rem 2.5rem", width:"100%", maxWidth:"400px", boxShadow:"0 30px 80px rgba(0,0,0,0.4)", fontFamily:"'Segoe UI',sans-serif" }}>
+        <div style={{ textAlign:"center", marginBottom:"2.5rem" }}>
+          <div style={{ width:"64px", height:"64px", background:`linear-gradient(135deg,${GREEN},#1a7a52)`, borderRadius:"18px", display:"flex", alignItems:"center", justifyContent:"center", margin:"0 auto 1.25rem", fontSize:"2rem", boxShadow:`0 8px 24px ${GREEN}40` }}>🧠</div>
+          <h1 style={{ color:"white", fontSize:"1.6rem", fontWeight:"800", margin:"0 0 0.4rem" }}>{config.nome||"Clínica Equilibrium"}</h1>
+          <p style={{ color:"rgba(255,255,255,0.4)", margin:0, fontSize:"0.85rem" }}>Sistema de Gestão</p>
+        </div>
+        <div style={{ display:"flex", flexDirection:"column", gap:"1rem" }}>
+          <div><label style={{ display:"block", color:"rgba(255,255,255,0.6)", fontSize:"0.78rem", fontWeight:"600", marginBottom:"0.4rem", textTransform:"uppercase" }}>E-mail</label>
+            <input type="email" value={email} onChange={e=>setEmail(e.target.value)} onKeyDown={e=>e.key==="Enter"&&login()} placeholder="seu@email.com" style={{ width:"100%", padding:"0.85rem 1rem", background:"rgba(255,255,255,0.08)", border:"1.5px solid rgba(255,255,255,0.12)", borderRadius:"12px", color:"white", fontSize:"0.95rem", outline:"none", boxSizing:"border-box", fontFamily:"inherit" }} /></div>
+          <div><label style={{ display:"block", color:"rgba(255,255,255,0.6)", fontSize:"0.78rem", fontWeight:"600", marginBottom:"0.4rem", textTransform:"uppercase" }}>Senha</label>
+            <input type="password" value={pass} onChange={e=>setPass(e.target.value)} onKeyDown={e=>e.key==="Enter"&&login()} placeholder="••••••••" style={{ width:"100%", padding:"0.85rem 1rem", background:"rgba(255,255,255,0.08)", border:"1.5px solid rgba(255,255,255,0.12)", borderRadius:"12px", color:"white", fontSize:"0.95rem", outline:"none", boxSizing:"border-box", fontFamily:"inherit" }} /></div>
+          {loginErr&&<div style={{ background:"rgba(239,68,68,0.15)", border:"1px solid rgba(239,68,68,0.3)", borderRadius:"10px", padding:"0.7rem 1rem", color:"#fca5a5", fontSize:"0.85rem" }}>{loginErr}</div>}
+          <button onClick={login} style={{ padding:"1rem", background:`linear-gradient(135deg,${GREEN},#1a7a52)`, border:"none", borderRadius:"12px", color:"white", fontSize:"1rem", fontWeight:"700", cursor:"pointer", marginTop:"0.5rem", boxShadow:`0 8px 24px ${GREEN}40`, fontFamily:"inherit" }}>Entrar</button>
+        </div>
+        <p style={{ color:"rgba(255,255,255,0.22)", fontSize:"0.7rem", textAlign:"center", marginTop:"2rem", marginBottom:0 }}></p>
+      </div>
+    </div>
+  );
+
+  const sideItems = isAdmin
+    ? [{id:"dashboard",icon:"📊",label:"Dashboard"},{id:"home",icon:"🏠",label:"Início"},{id:"psychologists",icon:"👨‍⚕️",label:"Psicólogos"},{id:"patients",icon:"👥",label:"Pacientes"},{id:"agenda",icon:"📅",label:"Agenda"},{id:"configuracoes",icon:"⚙️",label:"Configurações"},{id:"perfil",icon:"👤",label:"Perfil"}]
+    : [{id:"agenda",icon:"📅",label:"Minha Agenda"},{id:"patients",icon:"👥",label:"Meus Pacientes"},{id:"perfil",icon:"👤",label:"Meu Perfil"}];
+
+  return (
+    <div style={{ display:"flex", minHeight:"100vh", fontFamily:"'Segoe UI',system-ui,sans-serif", background:"#f0f4f8" }}>
+
+      {/* SIDEBAR */}
+      <aside style={{ width:sidebarOpen?"225px":"62px", background:"linear-gradient(180deg,#0f2027,#1e3a4a)", transition:"width 0.28s", display:"flex", flexDirection:"column", flexShrink:0, boxShadow:"4px 0 20px rgba(0,0,0,0.18)", overflow:"hidden" }}>
+        <div style={{ padding:"1.2rem 1rem", display:"flex", alignItems:"center", gap:"0.75rem", borderBottom:"1px solid rgba(255,255,255,0.07)", cursor:"pointer" }} onClick={()=>setSidebarOpen(!sidebarOpen)}>
+          <div style={{ width:"38px", height:"38px", background:`linear-gradient(135deg,${GREEN},#1a7a52)`, borderRadius:"10px", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1.1rem", flexShrink:0 }}>🧠</div>
+          {sidebarOpen&&<div><div style={{ color:"white", fontWeight:"800", fontSize:"0.88rem", whiteSpace:"nowrap" }}>{config.nome||"Equilibrium"}</div><div style={{ color:"rgba(255,255,255,0.32)", fontSize:"0.68rem" }}>Gestão Clínica</div></div>}
+        </div>
+        <nav style={{ flex:1, padding:"0.85rem 0" }}>
+          {sideItems.map(item=>(
+            <button key={item.id} onClick={()=>setTab(item.id)} style={{ width:"100%", display:"flex", alignItems:"center", gap:"0.8rem", padding:"0.75rem 1.1rem", border:"none", cursor:"pointer", background:tab===item.id?"rgba(45,158,107,0.18)":"transparent", borderLeft:tab===item.id?"3px solid "+GREEN:"3px solid transparent", color:tab===item.id?"#4ade80":"rgba(255,255,255,0.52)", fontSize:"0.86rem", fontWeight:tab===item.id?"700":"400", transition:"all 0.18s", textAlign:"left", whiteSpace:"nowrap", fontFamily:"inherit" }}>
+              <span style={{ fontSize:"1rem", flexShrink:0 }}>{item.icon}</span>
+              {sidebarOpen&&item.label}
+            </button>
+          ))}
+        </nav>
+        <div style={{ padding:"1rem", borderTop:"1px solid rgba(255,255,255,0.07)" }}>
+          {sidebarOpen&&<div style={{ marginBottom:"0.7rem" }}><div style={{ color:"white", fontWeight:"700", fontSize:"0.82rem", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{currentUser.name}</div><div style={{ color:"rgba(255,255,255,0.32)", fontSize:"0.7rem" }}>{isAdmin?"Administrador":"CRP "+(currentUser.crp||"–")}</div></div>}
+          <button onClick={logout} style={{ width:"100%", display:"flex", alignItems:"center", gap:"0.55rem", padding:"0.6rem 0.5rem", background:"transparent", border:"none", cursor:"pointer", color:"rgba(255,100,100,0.8)", fontSize:"0.82rem", fontFamily:"inherit" }}>
+            <span>🚪</span>{sidebarOpen&&"Sair"}
+          </button>
+        </div>
+      </aside>
+
+      {/* MAIN */}
+      <main style={{ flex:1, overflow:"auto", padding:"2rem" }}>
+
+        {/* DASHBOARD */}
+        {tab==="dashboard"&&isAdmin&&<Dashboard appointments={appointments} patients={patients} users={users} records={records} />}
+
+        {/* HOME */}
+        {tab==="home"&&isAdmin&&(
+          <div>
+            <h1 style={{ fontSize:"1.7rem", fontWeight:"800", color:DARK, margin:"0 0 0.4rem" }}>Painel Geral</h1>
+            <p style={{ color:"#64748b", margin:"0 0 2rem" }}>Olá, {currentUser.name.split(" ")[0]}!</p>
+            <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(155px,1fr))", gap:"1rem", marginBottom:"2.5rem" }}>
+              {[{label:"Psicólogos",value:psychologists.length,color:"#6366f1"},{label:"Pacientes",value:patients.length,color:GREEN},{label:"Agendamentos",value:appointments.length,color:"#f59e0b"},{label:"Hoje",value:dayApps(today).length,color:"#ef4444"},{label:"Prontuários",value:records.length,color:"#0891b2"}].map(c=>(
+                <div key={c.label} style={{ background:"white", borderRadius:"16px", padding:"1.35rem", boxShadow:"0 1px 8px rgba(0,0,0,0.06)", borderTop:"3px solid "+c.color }}>
+                  <div style={{ fontSize:"1.9rem", fontWeight:"800", color:c.color }}>{c.value}</div>
+                  <div style={{ color:"#94a3b8", fontSize:"0.78rem", marginTop:"0.3rem" }}>{c.label}</div>
+                </div>
+              ))}
+            </div>
+            <h2 style={{ fontSize:"1rem", fontWeight:"700", color:DARK, marginBottom:"1rem" }}>Agendamentos de Hoje — {today.getDate()} de {MONTHS_FULL[today.getMonth()]}</h2>
+            {dayApps(today).length===0
+              ? <div style={{ background:"white", borderRadius:"16px", padding:"2rem", textAlign:"center", color:"#94a3b8" }}>Nenhum agendamento para hoje.</div>
+              : dayApps(today).sort((a,b)=>a.time.localeCompare(b.time)).map(app=>{ const pt=patients.find(p=>p.id===app.patientId); const ps=users.find(u=>u.id===app.psychologistId); return(
+                <div key={app.id} style={{ background:"white", borderRadius:"12px", padding:"1rem 1.25rem", boxShadow:"0 1px 8px rgba(0,0,0,0.05)", display:"flex", alignItems:"center", gap:"1rem", marginBottom:"0.65rem", borderLeft:"4px solid "+STATUS[app.status] }}>
+                  <div style={{ flex:1 }}><div style={{ fontWeight:"700", color:DARK }}>{pt?.name||"Paciente"}</div><div style={{ color:"#64748b", fontSize:"0.82rem" }}>{ps?.name} · {app.time}</div></div>
+                  <Badge status={app.status} />
+                </div>
+              ); })
+            }
+          </div>
+        )}
+
+        {/* PSYCHOLOGISTS */}
+        {tab==="psychologists"&&isAdmin&&(
+          <div>
+            <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"2rem" }}>
+              <div><h1 style={{ fontSize:"1.7rem", fontWeight:"800", color:DARK, margin:0 }}>Psicólogos</h1><p style={{ color:"#64748b", margin:"0.25rem 0 0", fontSize:"0.88rem" }}>{psychologists.length} profissional(is)</p></div>
+              <Btn onClick={()=>openModal("psychologist")}>+ Adicionar</Btn>
+            </div>
+            {psychologists.length===0
+              ? <div style={{ background:"white", borderRadius:"16px", padding:"3rem", textAlign:"center", color:"#94a3b8" }}>Nenhum psicólogo cadastrado.</div>
+              : <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))", gap:"1rem" }}>
+                {psychologists.map(p=>(
+                  <div key={p.id} style={{ background:"white", borderRadius:"16px", padding:"1.5rem", boxShadow:"0 1px 8px rgba(0,0,0,0.06)" }}>
+                    <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:"1rem" }}>
+                      <div style={{ width:"44px", height:"44px", background:"#ede9fe", borderRadius:"12px", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1.4rem" }}>👨‍⚕️</div>
+                      <div style={{ display:"flex", gap:"0.4rem" }}>
+                        <Btn sm variant="ghost" onClick={()=>openModal("psychologist",p)}>✏️</Btn>
+                        <Btn sm variant="danger" onClick={()=>delPsycho(p.id)}>🗑️</Btn>
+                      </div>
+                    </div>
+                    <div style={{ fontWeight:"700", color:DARK, marginBottom:"0.2rem" }}>{p.name}</div>
+                    <div style={{ color:"#64748b", fontSize:"0.82rem" }}>{p.email}</div>
+                    {p.crp&&<div style={{ color:"#94a3b8", fontSize:"0.76rem", marginTop:"0.15rem" }}>CRP {p.crp}</div>}
+                    <div style={{ marginTop:"0.75rem", fontSize:"0.76rem", padding:"0.3rem 0.7rem", background:"#d1fae5", color:"#065f46", borderRadius:"20px", display:"inline-block", fontWeight:"700" }}>{appointments.filter(a=>a.psychologistId===p.id).length} sessões</div>
+                  </div>
+                ))}
+              </div>
+            }
+          </div>
+        )}
+
+        {/* PATIENTS */}
+        {tab==="patients"&&(
+          <div>
+            <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"1.5rem" }}>
+              <div><h1 style={{ fontSize:"1.7rem", fontWeight:"800", color:DARK, margin:0 }}>Pacientes</h1><p style={{ color:"#64748b", margin:"0.25rem 0 0", fontSize:"0.88rem" }}>{filtPats.length} paciente(s)</p></div>
+              {isAdmin&&<Btn onClick={()=>openModal("patient")}>+ Adicionar</Btn>}
+            </div>
+            <input value={searchPat} onChange={e=>setSearchPat(e.target.value)} placeholder="🔍 Buscar por nome ou CPF..." style={{ width:"100%", padding:"0.75rem 1rem", border:"1.5px solid #e2e8f0", borderRadius:"12px", fontSize:"0.9rem", outline:"none", boxSizing:"border-box", fontFamily:"inherit", background:"white", marginBottom:"1.25rem" }} />
+            {filtPats.length===0
+              ? <div style={{ background:"white", borderRadius:"16px", padding:"3rem", textAlign:"center", color:"#94a3b8" }}>Nenhum paciente encontrado.</div>
+              : <div style={{ background:"white", borderRadius:"16px", overflow:"hidden", boxShadow:"0 1px 8px rgba(0,0,0,0.06)" }}>
+                {filtPats.map((p,i)=>{ const rc=records.filter(r=>r.patientId===p.id).length; return(
+                  <div key={p.id} style={{ display:"flex", alignItems:"center", padding:"0.85rem 1.5rem", borderBottom:i<filtPats.length-1?"1px solid #f1f5f9":"none", gap:"1rem" }}>
+                    <div style={{ width:"38px", height:"38px", background:"#e0f2fe", borderRadius:"10px", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1rem", flexShrink:0 }}>👤</div>
+                    <div style={{ flex:1 }}>
+                      <div style={{ fontWeight:"700", color:DARK, fontSize:"0.92rem" }}>{p.name}</div>
+                      <div style={{ color:"#94a3b8", fontSize:"0.76rem", display:"flex", gap:"0.5rem", alignItems:"center", marginTop:"0.15rem" }}>
+                        <span>{p.phone||p.email||"Sem contato"}</span>
+                        {p.modalidade&&<ModalidadeBadge patient={p} />}
+                      </div>
+                    </div>
+                    {rc>0&&<span style={{ fontSize:"0.7rem", padding:"0.2rem 0.55rem", borderRadius:"20px", background:"#e0f2fe", color:"#0369a1", fontWeight:"700", whiteSpace:"nowrap" }}>{rc} sessão(ões)</span>}
+                    <span style={{ fontSize:"0.68rem", padding:"0.18rem 0.55rem", borderRadius:"20px", background:p.anamnese?"#d1fae5":"#fef3c7", color:p.anamnese?"#065f46":"#92400e", fontWeight:"700", whiteSpace:"nowrap" }}>
+                      {p.anamnese?"🗂️ Anamnese":"⚠️ Sem anamnese"}
+                    </span>
+                    <div style={{ display:"flex", gap:"0.4rem" }}>
+                      <Btn sm onClick={()=>setProntuarioPat(p)}>📋 Prontuário</Btn>
+                      <Btn sm variant="ghost" onClick={()=>setAnamnesePat(p)} style={{ background:"#fef3c7", color:"#92400e" }}>🗂️ Anamnese{p.anamnese?"":""}</Btn>
+                      {isAdmin&&<><Btn sm variant="ghost" onClick={()=>openModal("patient",p)}>Editar</Btn><Btn sm variant="danger" onClick={()=>delPat(p.id)}>Excluir</Btn></>}
+                    </div>
+                  </div>
+                ); })}
+              </div>
+            }
+          </div>
+        )}
+
+        {/* AGENDA */}
+        {tab==="agenda"&&(
+          <div>
+            {/* Cabeçalho */}
+            <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"1.5rem" }}>
+              <div>
+                <h1 style={{ fontSize:"1.7rem", fontWeight:"800", color:DARK, margin:0 }}>{isAdmin?"Agenda Geral":"Minha Agenda"}</h1>
+                <p style={{ color:"#64748b", margin:"0.25rem 0 0", fontSize:"0.88rem" }}>
+                  {agendaView==="mensal"?"Visão mensal":agendaView==="semanal"?"Visão semanal":"Visão do dia"}
+                </p>
+              </div>
+              <Btn onClick={()=>openModal("appointment")}>+ Agendar</Btn>
+            </div>
+
+            {/* Abas */}
+            <div style={{ display:"flex", gap:"0.4rem", marginBottom:"1.5rem", background:"white", padding:"0.35rem", borderRadius:"12px", boxShadow:"0 1px 6px rgba(0,0,0,0.06)", width:"fit-content" }}>
+              {[["mensal","📅 Mensal"],["semanal","📆 Semanal"],["dia","🗓️ Dia"]].map(([v,l])=>(
+                <button key={v} onClick={()=>setAgendaView(v)} style={{ padding:"0.5rem 1.1rem", border:"none", borderRadius:"9px", cursor:"pointer", fontWeight:"600", fontSize:"0.82rem", fontFamily:"inherit", background:agendaView===v?`linear-gradient(135deg,${GREEN},#1a7a52)`:"transparent", color:agendaView===v?"white":"#64748b", transition:"all 0.18s" }}>{l}</button>
+              ))}
+            </div>
+
+            {/* ── VISTA MENSAL ── */}
+            {agendaView==="mensal"&&(
+              <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"1.5rem" }}>
+                <div style={{ background:"white", borderRadius:"16px", padding:"1.5rem", boxShadow:"0 1px 8px rgba(0,0,0,0.06)" }}>
+                  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"1.2rem" }}>
+                    <button onClick={()=>setCalDate(new Date(calDate.getFullYear(),calDate.getMonth()-1,1))} style={{ padding:"0.4rem 0.75rem", background:"#f1f5f9", border:"none", borderRadius:"8px", cursor:"pointer", fontWeight:"700" }}>‹</button>
+                    <span style={{ fontWeight:"700", color:DARK, fontSize:"0.93rem" }}>{MONTHS_FULL[calDate.getMonth()]} {calDate.getFullYear()}</span>
+                    <button onClick={()=>setCalDate(new Date(calDate.getFullYear(),calDate.getMonth()+1,1))} style={{ padding:"0.4rem 0.75rem", background:"#f1f5f9", border:"none", borderRadius:"8px", cursor:"pointer", fontWeight:"700" }}>›</button>
+                  </div>
+                  <div style={{ display:"grid", gridTemplateColumns:"repeat(7,1fr)", textAlign:"center", marginBottom:"0.45rem" }}>
+                    {DAYS_SHORT.map((d,i)=><div key={i} style={{ fontSize:"0.68rem", color:"#94a3b8", fontWeight:"700", padding:"0.2rem 0" }}>{d}</div>)}
+                  </div>
+                  <div style={{ display:"grid", gridTemplateColumns:"repeat(7,1fr)", gap:"2px" }}>
+                    {getCalDays().map((day,i)=>{ if(!day)return <div key={i}/>; const isSel=selDate?.toDateString()===day.toDateString(); const isTod=today.toDateString()===day.toDateString(); const hasA=dayApps(day).length>0; return(
+                      <button key={i} onClick={()=>{ setSelDate(day); setAgendaView("dia"); }} style={{ padding:"0.42rem 0", borderRadius:"8px", border:"none", cursor:"pointer", background:isSel?GREEN:isTod?"#e0f2fe":"transparent", color:isSel?"white":isTod?"#0369a1":"#374151", fontWeight:isSel||isTod?"700":"400", fontSize:"0.82rem", position:"relative", fontFamily:"inherit" }}>
+                        {day.getDate()}
+                        {hasA&&<div style={{ position:"absolute", bottom:"3px", left:"50%", transform:"translateX(-50%)", width:"4px", height:"4px", borderRadius:"50%", background:isSel?"white":GREEN }} />}
+                      </button>
+                    ); })}
+                  </div>
+                  <div style={{ marginTop:"1rem", paddingTop:"0.85rem", borderTop:"1px solid #f1f5f9", display:"flex", gap:"1rem" }}>
+                    <div style={{ display:"flex", alignItems:"center", gap:"0.35rem", fontSize:"0.7rem", color:"#64748b" }}><div style={{ width:"8px", height:"8px", borderRadius:"50%", background:GREEN }} />Com sessão</div>
+                    <div style={{ display:"flex", alignItems:"center", gap:"0.35rem", fontSize:"0.7rem", color:"#0369a1" }}><div style={{ width:"8px", height:"8px", borderRadius:"50%", background:"#e0f2fe", border:"2px solid #0369a1" }} />Hoje</div>
+                  </div>
+                </div>
+                {/* Resumo do mês */}
+                <div style={{ background:"white", borderRadius:"16px", padding:"1.5rem", boxShadow:"0 1px 8px rgba(0,0,0,0.06)" }}>
+                  <h3 style={{ margin:"0 0 1rem", color:DARK, fontSize:"0.95rem", fontWeight:"700" }}>📊 {MONTHS_FULL[calDate.getMonth()]} — resumo</h3>
+                  {(()=>{ const y=calDate.getFullYear(),m=calDate.getMonth(); const mes=myApps.filter(a=>{ const d=new Date(a.date+"T00:00:00"); return d.getFullYear()===y&&d.getMonth()===m; }); return mes.length===0
+                    ? <div style={{ color:"#94a3b8", textAlign:"center", padding:"2rem 0" }}>Nenhum agendamento neste mês.</div>
+                    : <>
+                      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"0.75rem", marginBottom:"1.25rem" }}>
+                        {Object.entries(STATUS_LABEL).map(([k,v])=>{ const n=mes.filter(a=>a.status===k).length; return n>0&&(
+                          <div key={k} style={{ background:STATUS[k]+"11", borderRadius:"10px", padding:"0.75rem 1rem", borderLeft:`3px solid ${STATUS[k]}` }}>
+                            <div style={{ fontSize:"1.4rem", fontWeight:"800", color:STATUS[k] }}>{n}</div>
+                            <div style={{ fontSize:"0.72rem", color:STATUS[k], fontWeight:"600" }}>{v}</div>
+                          </div>
+                        );})}
+                      </div>
+                      <div style={{ display:"flex", flexDirection:"column", gap:"0.5rem", maxHeight:"260px", overflow:"auto" }}>
+                        {mes.sort((a,b)=>a.date.localeCompare(b.date)||a.time.localeCompare(b.time)).map(app=>{ const pt=patients.find(p=>p.id===app.patientId); const d=new Date(app.date+"T00:00:00"); return(
+                          <div key={app.id} onClick={()=>{ setSelDate(d); setAgendaView("dia"); }} style={{ display:"flex", alignItems:"center", gap:"0.75rem", padding:"0.6rem 0.85rem", borderRadius:"9px", background:"#f8fafc", cursor:"pointer", borderLeft:`3px solid ${STATUS[app.status]}` }}>
+                            <div style={{ fontSize:"0.72rem", color:"#94a3b8", fontWeight:"700", whiteSpace:"nowrap" }}>{d.getDate()}/{d.getMonth()+1}</div>
+                            <div style={{ fontSize:"0.72rem", color:"#64748b", fontWeight:"600" }}>{app.time}</div>
+                            <div style={{ flex:1, fontSize:"0.8rem", fontWeight:"600", color:DARK, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{pt?.name||"—"}</div>
+                            <Badge status={app.status} />
+                          </div>
+                        );})}
+                      </div>
+                    </>;
+                  })()}
+                </div>
+              </div>
+            )}
+
+            {/* ── VISTA SEMANAL ── */}
+            {agendaView==="semanal"&&(()=>{
+              const weekDays=getWeekDays(selDate||today);
+              const mon=weekDays[0], sat=weekDays[5];
+              const fmtShort=d=>`${String(d.getDate()).padStart(2,"0")}/${String(d.getMonth()+1).padStart(2,"0")}`;
+              const DAY_NAMES=["Seg","Ter","Qua","Qui","Sex","Sáb"];
+              return(
+                <div style={{ background:"white", borderRadius:"16px", boxShadow:"0 1px 8px rgba(0,0,0,0.06)", overflow:"hidden" }}>
+                  {/* Navegação */}
+                  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"1rem 1.5rem", borderBottom:"1px solid #f1f5f9" }}>
+                    <button onClick={()=>{ const d=new Date(selDate||today); d.setDate(d.getDate()-7); setSelDate(d); }} style={{ padding:"0.4rem 0.9rem", background:"#f1f5f9", border:"none", borderRadius:"8px", cursor:"pointer", fontWeight:"700", fontSize:"0.9rem" }}>‹ Anterior</button>
+                    <span style={{ fontWeight:"700", color:DARK, fontSize:"0.88rem" }}>
+                      {fmtShort(mon)} — {fmtShort(sat)} de {sat.getFullYear()}
+                    </span>
+                    <button onClick={()=>{ const d=new Date(selDate||today); d.setDate(d.getDate()+7); setSelDate(d); }} style={{ padding:"0.4rem 0.9rem", background:"#f1f5f9", border:"none", borderRadius:"8px", cursor:"pointer", fontWeight:"700", fontSize:"0.9rem" }}>Próxima ›</button>
+                  </div>
+                  {/* Grade */}
+                  <div style={{ display:"grid", gridTemplateColumns:"repeat(6,1fr)", minHeight:"420px" }}>
+                    {weekDays.map((day,i)=>{
+                      const ds=day.toISOString().split("T")[0];
+                      const isToday=today.toDateString()===day.toDateString();
+                      const apps=myApps.filter(a=>a.date===ds).sort((a,b)=>a.time.localeCompare(b.time));
+                      return(
+                        <div key={i} style={{ borderRight:i<5?"1px solid #f1f5f9":"none", display:"flex", flexDirection:"column" }}>
+                          {/* Cabeçalho do dia */}
+                          <div onClick={()=>{ setSelDate(day); setAgendaView("dia"); }} style={{ padding:"0.75rem 0.5rem", textAlign:"center", background:isToday?GREEN+"18":"#fafbfc", borderBottom:"1px solid #f1f5f9", cursor:"pointer" }}>
+                            <div style={{ fontSize:"0.7rem", fontWeight:"700", color:isToday?GREEN:"#94a3b8", textTransform:"uppercase", letterSpacing:"0.04em" }}>{DAY_NAMES[i]}</div>
+                            <div style={{ fontSize:"1.1rem", fontWeight:"800", color:isToday?GREEN:DARK, marginTop:"0.1rem" }}>{day.getDate()}</div>
+                          </div>
+                          {/* Cards do dia */}
+                          <div style={{ flex:1, padding:"0.5rem 0.35rem", display:"flex", flexDirection:"column", gap:"0.35rem" }}>
+                            {apps.length===0
+                              ? <div style={{ flex:1, display:"flex", alignItems:"center", justifyContent:"center" }}>
+                                  <div style={{ width:"20px", height:"20px", borderRadius:"50%", background:"#f1f5f9" }} />
+                                </div>
+                              : apps.map(app=>{ const pt=patients.find(p=>p.id===app.patientId); const ps=users.find(u=>u.id===app.psychologistId); return(
+                                <div key={app.id} onClick={()=>{ setSelDate(day); setAgendaView("dia"); }}
+                                  style={{ background:STATUS[app.status]+"18", borderLeft:`3px solid ${STATUS[app.status]}`, borderRadius:"6px", padding:"0.4rem 0.45rem", cursor:"pointer", fontSize:"0.72rem" }}>
+                                  <div style={{ fontWeight:"700", color:DARK, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{pt?.name||"—"}</div>
+                                  <div style={{ color:"#64748b", marginTop:"0.1rem" }}>⏰ {app.time}</div>
+                                  {isAdmin&&ps&&<div style={{ color:"#94a3b8", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{ps.name.split(" ")[0]}</div>}
+                                  <div style={{ marginTop:"0.25rem" }}><Badge status={app.status} /></div>
+                                </div>
+                              );})}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {/* Rodapé: total da semana */}
+                  <div style={{ padding:"0.75rem 1.5rem", borderTop:"1px solid #f1f5f9", display:"flex", gap:"1.5rem", background:"#fafbfc" }}>
+                    <span style={{ fontSize:"0.78rem", color:"#64748b" }}>
+                      <strong style={{ color:DARK }}>{weekDays.reduce((t,d)=>t+myApps.filter(a=>a.date===d.toISOString().split("T")[0]).length,0)}</strong> sessões nesta semana
+                    </span>
+                    {Object.entries(STATUS_LABEL).map(([k,v])=>{ const n=weekDays.reduce((t,d)=>t+myApps.filter(a=>a.date===d.toISOString().split("T")[0]&&a.status===k).length,0); return n>0&&(
+                      <span key={k} style={{ fontSize:"0.75rem", color:STATUS[k], fontWeight:"700" }}>{n} {v.toLowerCase()}</span>
+                    );})}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* ── VISTA DIA ── */}
+            {agendaView==="dia"&&(
+              <div style={{ background:"white", borderRadius:"16px", padding:"1.5rem", boxShadow:"0 1px 8px rgba(0,0,0,0.06)" }}>
+                {/* Navegação por dia */}
+                <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"1.25rem" }}>
+                  <button onClick={()=>{ const d=new Date(selDate||today); d.setDate(d.getDate()-1); setSelDate(d); }} style={{ padding:"0.4rem 0.9rem", background:"#f1f5f9", border:"none", borderRadius:"8px", cursor:"pointer", fontWeight:"700" }}>‹ Anterior</button>
+                  <div style={{ textAlign:"center" }}>
+                    <div style={{ fontWeight:"800", color:DARK, fontSize:"1rem" }}>
+                      {selDate ? `${DAYS_FULL[selDate.getDay()]}, ${selDate.getDate()} de ${MONTHS_FULL[selDate.getMonth()]} de ${selDate.getFullYear()}` : "Selecione um dia"}
+                    </div>
+                    {selDate?.toDateString()===today.toDateString()&&<div style={{ fontSize:"0.72rem", color:GREEN, fontWeight:"700", marginTop:"0.15rem" }}>● Hoje</div>}
+                  </div>
+                  <button onClick={()=>{ const d=new Date(selDate||today); d.setDate(d.getDate()+1); setSelDate(d); }} style={{ padding:"0.4rem 0.9rem", background:"#f1f5f9", border:"none", borderRadius:"8px", cursor:"pointer", fontWeight:"700" }}>Próximo ›</button>
+                </div>
+                {/* Lista de sessões */}
+                {!selDate
+                  ? <div style={{ color:"#94a3b8", textAlign:"center", padding:"3rem 0" }}>Nenhum dia selecionado.</div>
+                  : dayApps(selDate).length===0
+                    ? <div style={{ color:"#94a3b8", textAlign:"center", padding:"3rem 0", background:"#f8fafc", borderRadius:"12px" }}>Nenhum agendamento neste dia.</div>
+                    : dayApps(selDate).sort((a,b)=>a.time.localeCompare(b.time)).map(app=>{ const pt=patients.find(p=>p.id===app.patientId); const ps=users.find(u=>u.id===app.psychologistId); return(
+                      <div key={app.id} style={{ border:"1.5px solid #f1f5f9", borderRadius:"12px", padding:"1rem 1.25rem", borderLeft:`4px solid ${STATUS[app.status]}`, marginBottom:"0.65rem", display:"flex", justifyContent:"space-between", alignItems:"flex-start" }}>
+                        <div style={{ flex:1 }}>
+                          <div style={{ display:"flex", alignItems:"center", gap:"0.5rem", marginBottom:"0.3rem" }}>
+                            <span style={{ fontSize:"1rem", fontWeight:"800", color:DARK }}>{app.time}</span>
+                            {app.duracao&&<span style={{ fontSize:"0.72rem", padding:"0.15rem 0.5rem", borderRadius:"20px", background:"#f1f5f9", color:"#64748b", fontWeight:"700" }}>⏱ {app.duracao}</span>}
+                            <Badge status={app.status} />
+                            {app.seriesId&&<SeriesBadge />}
+                          </div>
+                          <div style={{ fontWeight:"700", color:DARK, fontSize:"0.95rem" }}>{pt?.name||"Paciente"}</div>
+                          {isAdmin&&ps&&<div style={{ color:"#64748b", fontSize:"0.8rem", marginTop:"0.15rem" }}>👨‍⚕️ {ps.name}</div>}
+                          {app.notes&&<div style={{ color:"#94a3b8", fontSize:"0.76rem", marginTop:"0.35rem", fontStyle:"italic" }}>{app.notes}</div>}
+                        </div>
+                        <div style={{ display:"flex", gap:"0.3rem", marginLeft:"1rem" }}>
+                          {pt&&<button onClick={()=>setProntuarioPat(pt)} style={{ padding:"0.28rem 0.5rem", background:"#d1fae5", border:"none", borderRadius:"6px", cursor:"pointer", fontSize:"0.7rem", color:"#065f46", fontWeight:"700" }}>📋</button>}
+                          <Btn sm variant="ghost" onClick={()=>handleEditApp(app)}>✏️</Btn>
+                          <Btn sm variant="danger" onClick={()=>handleDelApp(app)}>🗑️</Btn>
+                        </div>
+                      </div>
+                    );})}
+              </div>
+            )}
+          </div>
+        )}
+        {/* CONFIGURAÇÕES */}
+        {tab==="configuracoes"&&isAdmin&&<Configuracoes config={config} saveConfig={saveConfig} />}
+
+        {/* PERFIL */}
+        {tab==="perfil"&&<Perfil currentUser={currentUser} users={users} saveUsers={saveUsers} setCurrentUser={setCurrentUser} isAdmin={isAdmin} />}
+      </main>
+
+      {/* MODAIS */}
+      {modal==="psychologist"&&<Modal title={editItem?"Editar Psicólogo":"Novo Psicólogo"} onClose={closeModal}>
+        <div style={{ display:"flex", flexDirection:"column", gap:"1rem" }}>
+          <Input label="Nome completo *" type="text" value={fd.name||""} onChange={e=>setFd({...fd,name:e.target.value})} />
+          <Input label="E-mail *" type="email" value={fd.email||""} onChange={e=>setFd({...fd,email:e.target.value})} />
+          <Input label={editItem?"Nova senha (opcional)":"Senha *"} type="password" value={fd.password||""} onChange={e=>setFd({...fd,password:e.target.value})} />
+          <Input label="CRP" type="text" value={fd.crp||""} onChange={e=>setFd({...fd,crp:e.target.value})} placeholder="ex: 15/0000" />
+          <Input label="Telefone" type="text" value={fd.phone||""} onChange={e=>setFd({...fd,phone:e.target.value})} />
+          {formErr&&<div style={{ color:"#ef4444", fontSize:"0.83rem", background:"#fef2f2", borderRadius:"8px", padding:"0.55rem 0.85rem" }}>{formErr}</div>}
+          <div style={{ display:"flex", gap:"0.75rem", justifyContent:"flex-end" }}><Btn variant="ghost" onClick={closeModal}>Cancelar</Btn><Btn onClick={savePsycho}>Salvar</Btn></div>
+        </div>
+      </Modal>}
+
+      {modal==="patient"&&<Modal title={editItem?"Editar Paciente":"Novo Paciente"} onClose={closeModal} wide>
+        <div style={{ display:"flex", flexDirection:"column", gap:"1.25rem" }}>
+
+          {/* ── Dados pessoais ── */}
+          <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"1rem 1.15rem" }}>
+            <div style={{ fontSize:"0.72rem", fontWeight:"700", color:"#94a3b8", textTransform:"uppercase", letterSpacing:"0.06em", marginBottom:"0.85rem" }}>👤 Dados pessoais</div>
+            <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"0.85rem" }}>
+              <div style={{ gridColumn:"1/-1" }}><Input label="Nome completo *" type="text" value={fd.name||""} onChange={e=>setFd({...fd,name:e.target.value})} /></div>
+              <Input label="CPF" type="text" value={fd.cpf||""} onChange={e=>setFd({...fd,cpf:e.target.value})} placeholder="000.000.000-00" />
+              <Input label="Data de nascimento" type="date" value={fd.birthdate||""} onChange={e=>setFd({...fd,birthdate:e.target.value})} />
+              <Sel label="Gênero" value={fd.genero||""} onChange={e=>setFd({...fd,genero:e.target.value})}>
+                <option value="">Selecione...</option>
+                <option>Masculino</option><option>Feminino</option><option>Não-binário</option><option>Prefiro não informar</option>
+              </Sel>
+              <Sel label="Estado civil" value={fd.estadoCivil||""} onChange={e=>setFd({...fd,estadoCivil:e.target.value})}>
+                <option value="">Selecione...</option>
+                <option>Solteiro(a)</option><option>Casado(a)</option><option>Divorciado(a)</option><option>Viúvo(a)</option><option>União estável</option>
+              </Sel>
+              <Input label="Profissão" type="text" value={fd.profissao||""} onChange={e=>setFd({...fd,profissao:e.target.value})} />
+              <Input label="Responsável legal" type="text" value={fd.responsavel||""} onChange={e=>setFd({...fd,responsavel:e.target.value})} placeholder="Para menores de 18 anos" />
+            </div>
+          </div>
+
+          {/* ── Contato ── */}
+          <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"1rem 1.15rem" }}>
+            <div style={{ fontSize:"0.72rem", fontWeight:"700", color:"#94a3b8", textTransform:"uppercase", letterSpacing:"0.06em", marginBottom:"0.85rem" }}>📞 Contato</div>
+            <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"0.85rem" }}>
+              <Input label="Telefone / WhatsApp" type="text" value={fd.phone||""} onChange={e=>setFd({...fd,phone:e.target.value})} />
+              <Input label="E-mail" type="email" value={fd.email||""} onChange={e=>setFd({...fd,email:e.target.value})} />
+              <div style={{ gridColumn:"1/-1" }}><Input label="Endereço" type="text" value={fd.endereco||""} onChange={e=>setFd({...fd,endereco:e.target.value})} placeholder="Rua, número, bairro, cidade" /></div>
+            </div>
+          </div>
+
+          {/* ── Modalidade de pagamento ── */}
+          <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"1rem 1.15rem" }}>
+            <div style={{ fontSize:"0.72rem", fontWeight:"700", color:"#94a3b8", textTransform:"uppercase", letterSpacing:"0.06em", marginBottom:"0.85rem" }}>💳 Modalidade de pagamento</div>
+            <div style={{ display:"flex", gap:"0.6rem", marginBottom:"1rem" }}>
+              {[["particular","🏷️ Particular"],["convenio","🏥 Convênio"],["pacote","📦 Pacote"]].map(([v,l])=>(
+                <button key={v} type="button" onClick={()=>setFd({...fd,modalidade:v,convenioNome:"",convenioOutro:"",convenioCarteirinha:"",convenioValidade:"",pacoteId:""})}
+                  style={{ flex:1, padding:"0.6rem 0.5rem", border:`2px solid ${fd.modalidade===v?MODALIDADE_COLOR[v]:"#e2e8f0"}`, borderRadius:"10px", cursor:"pointer", fontWeight:"700", fontSize:"0.8rem", background:fd.modalidade===v?MODALIDADE_COLOR[v]+"14":"white", color:fd.modalidade===v?MODALIDADE_COLOR[v]:DARK, fontFamily:"inherit", transition:"all 0.15s" }}>
+                  {l}
+                </button>
+              ))}
+            </div>
+
+            {/* Convênio */}
+            {fd.modalidade==="convenio"&&(
+              <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"0.85rem", padding:"0.85rem", background:"#f0fdf4", borderRadius:"10px", border:"1px solid #bbf7d0" }}>
+                <Sel label="Convênio *" value={fd.convenioNome||""} onChange={e=>setFd({...fd,convenioNome:e.target.value})}>
+                  <option value="">Selecione...</option>
+                  {CONVENIOS.map(c=><option key={c} value={c}>{c}</option>)}
+                  <option value="outro">Outro (especificar)</option>
+                </Sel>
+                {fd.convenioNome==="outro"&&<Input label="Nome do convênio" type="text" value={fd.convenioOutro||""} onChange={e=>setFd({...fd,convenioOutro:e.target.value})} placeholder="Digite o nome..." />}
+                <Input label="Nº da carteirinha" type="text" value={fd.convenioCarteirinha||""} onChange={e=>setFd({...fd,convenioCarteirinha:e.target.value})} />
+                <Input label="Validade" type="date" value={fd.convenioValidade||""} onChange={e=>setFd({...fd,convenioValidade:e.target.value})} />
+              </div>
+            )}
+
+            {/* Pacote */}
+            {fd.modalidade==="pacote"&&(
+              <div style={{ padding:"0.85rem", background:"#fffbeb", borderRadius:"10px", border:"1px solid #fde68a" }}>
+                <Sel label="Pacote *" value={fd.pacoteId||""} onChange={e=>setFd({...fd,pacoteId:e.target.value})}>
+                  <option value="">Selecione o pacote...</option>
+                  {PACKAGES.map(p=><option key={p.id} value={p.id}>{p.name} — {p.desc} — R$ {p.value.toLocaleString("pt-BR")}</option>)}
+                </Sel>
+                {fd.pacoteId&&(()=>{ const pkg=PACKAGES.find(p=>p.id===fd.pacoteId); return pkg&&(
+                  <div style={{ marginTop:"0.75rem", padding:"0.6rem 0.85rem", background:"white", borderRadius:"8px", display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+                    <div><div style={{ fontWeight:"700", color:DARK, fontSize:"0.85rem" }}>{pkg.name}</div><div style={{ color:"#64748b", fontSize:"0.75rem" }}>{pkg.desc}</div></div>
+                    <div style={{ fontSize:"1.2rem", fontWeight:"800", color:"#d97706" }}>R$ {pkg.value.toLocaleString("pt-BR")}</div>
+                  </div>
+                );})()}
+              </div>
+            )}
+          </div>
+
+          {/* ── Vínculo clínico ── */}
+          <div style={{ background:"#f8fafc", borderRadius:"12px", padding:"1rem 1.15rem" }}>
+            <div style={{ fontSize:"0.72rem", fontWeight:"700", color:"#94a3b8", textTransform:"uppercase", letterSpacing:"0.06em", marginBottom:"0.85rem" }}>🏥 Vínculo clínico</div>
+            <Sel label="Psicólogo responsável" value={fd.psychologistId||""} onChange={e=>setFd({...fd,psychologistId:e.target.value})}>
+              <option value="">Selecione...</option>
+              {psychologists.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+            </Sel>
+          </div>
+
+          {formErr&&<div style={{ color:"#ef4444", fontSize:"0.83rem", background:"#fef2f2", borderRadius:"8px", padding:"0.55rem 0.85rem" }}>{formErr}</div>}
+          <div style={{ display:"flex", gap:"0.75rem", justifyContent:"flex-end" }}><Btn variant="ghost" onClick={closeModal}>Cancelar</Btn><Btn onClick={savePat}>Salvar</Btn></div>
+        </div>
+      </Modal>}
+
+      {modal==="appointment"&&<Modal title={editItem?"Editar Agendamento":"Novo Agendamento"} onClose={closeModal}>
+        <div style={{ display:"flex", flexDirection:"column", gap:"1rem" }}>
+          {isAdmin&&<Sel label="Psicólogo *" value={fd.psychologistId||""} onChange={e=>setFd({...fd,psychologistId:e.target.value})}>
+            <option value="">Selecione...</option>
+            {psychologists.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+          </Sel>}
+          <Sel label="Paciente *" value={fd.patientId||""} onChange={e=>setFd({...fd,patientId:e.target.value})}>
+            <option value="">Selecione...</option>
+            {patients.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+          </Sel>
+          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"1rem" }}>
+            <Input label="Data *" type="date" value={fd.date||""} onChange={e=>setFd({...fd,date:e.target.value})} />
+            <Input label="Horário *" type="time" value={fd.time||""} onChange={e=>setFd({...fd,time:e.target.value})} />
+          </div>
+          <Sel label="Status" value={fd.status||"agendado"} onChange={e=>setFd({...fd,status:e.target.value})}>
+            {Object.entries(STATUS_LABEL).map(([v,l])=><option key={v} value={v}>{l}</option>)}
+          </Sel>
+          <Sel label="Duração da sessão" value={fd.duracao||"1 hora"} onChange={e=>setFd({...fd,duracao:e.target.value})}>
+            {DURACOES.map(d=><option key={d} value={d}>{d}</option>)}
+          </Sel>
+          <Txt label="Observações" value={fd.notes||""} onChange={e=>setFd({...fd,notes:e.target.value})} rows={2} />
+          {!editItem&&(
+            <div style={{ border:"1.5px solid #e0f2fe", borderRadius:"12px", padding:"1rem 1.15rem", background:"#f0f9ff" }}>
+              <div style={{ display:"flex", alignItems:"center", gap:"0.85rem", cursor:"pointer" }} onClick={()=>setFd({...fd,recurring:!fd.recurring})}>
+                <div style={{ width:"38px", height:"22px", borderRadius:"20px", background:fd.recurring?GREEN:"#cbd5e1", position:"relative", flexShrink:0, transition:"background 0.2s" }}>
+                  <div style={{ position:"absolute", top:"3px", left:fd.recurring?"18px":"3px", width:"16px", height:"16px", borderRadius:"50%", background:"white", transition:"left 0.2s", boxShadow:"0 1px 4px rgba(0,0,0,0.2)" }} />
+                </div>
+                <div>
+                  <div style={{ fontWeight:"700", color:DARK, fontSize:"0.88rem" }}>🔁 Repetir semanalmente</div>
+                  <div style={{ color:"#64748b", fontSize:"0.75rem" }}>
+                    {fd.recurring&&fd.date?`Todo ${DAYS_FULL[new Date(fd.date+"T00:00:00").getDay()]} · ${SERIES_WEEKS} sessões (1 ano)`:"Ative para criar uma série recorrente"}
+                  </div>
+                </div>
+              </div>
+              {fd.recurring&&fd.date&&(
+                <div style={{ marginTop:"0.75rem", padding:"0.6rem 0.85rem", background:"white", borderRadius:"9px", border:"1px solid #bae6fd", fontSize:"0.76rem", color:"#0c4a6e" }}>
+                  📅 <strong>Início:</strong> {new Date(fd.date+"T00:00:00").toLocaleDateString("pt-BR")} &nbsp;·&nbsp;
+                  <strong>Término:</strong> {new Date(new Date(fd.date+"T00:00:00").getTime()+(SERIES_WEEKS-1)*7*24*60*60*1000).toLocaleDateString("pt-BR")}
+                </div>
+              )}
+            </div>
+          )}
+          {editItem?._editScope&&editItem.seriesId&&(
+            <div style={{ padding:"0.65rem 0.9rem", background:"#f0f9ff", borderRadius:"9px", border:"1px solid #bae6fd", fontSize:"0.78rem", color:"#0c4a6e" }}>
+              🔁 Editando: <strong>{editItem._editScope==="single"?"somente esta sessão":editItem._editScope==="following"?"esta e as próximas":"toda a série"}</strong>
+            </div>
+          )}
+          {formErr&&<div style={{ color:"#ef4444", fontSize:"0.83rem", background:"#fef2f2", borderRadius:"8px", padding:"0.55rem 0.85rem" }}>{formErr}</div>}
+          <div style={{ display:"flex", gap:"0.75rem", justifyContent:"flex-end" }}><Btn variant="ghost" onClick={closeModal}>Cancelar</Btn><Btn onClick={saveApp}>{editItem?"Salvar alterações":fd.recurring?"Criar série recorrente":"Agendar"}</Btn></div>
+        </div>
+      </Modal>}
+
+      {seriesAction&&<SeriesActionModal actionType={seriesAction.type} onChoice={executeSeriesAction} onClose={()=>setSeriesAction(null)} />}
+
+      {prontuarioPat&&<ProntuarioModal patient={prontuarioPat} records={records} users={users} currentUser={currentUser} isAdmin={isAdmin} onClose={()=>setProntuarioPat(null)} onSave={saveRecord} onDelete={delRecord} />}
+
+      {anamnesePat&&<AnamneseModal patient={anamnesePat} users={users} currentUser={currentUser} isAdmin={isAdmin} onClose={()=>setAnamnesePat(null)} onSave={saveAnamnese} />}
+    </div>
+  );
+}
+    document.getElementById('eq-loading').style.display='none';
+    ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App));
+  </script>
+
+</body>
+</html>
