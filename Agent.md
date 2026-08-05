@@ -266,10 +266,62 @@ src/
 
 ---
 
+# MÓDULO DE ASSINATURA DIGITAL
+
+## Documentos suportados
+| Tipo                       | Quem pode assinar              |
+|----------------------------|-------------------------------|
+| Declaração de Comparecimento | Recepção, Admin               |
+| Atestado                   | Psicólogo, Psiquiatra, Admin  |
+| Laudo Psicológico          | Psicólogo, Admin              |
+| Parecer Psicológico        | Psicólogo, Psiquiatra, Admin  |
+| Relatório de Evolução      | Psicólogo, Psiquiatra, Admin  |
+
+## Métodos de assinatura
+- **OTP por e-mail** — código de 6 dígitos, válido 10 min, nível Avançado
+- **Gov.br** — OAuth 2.0 PKCE, nível Avançado/Qualificado (nível Prata ou Ouro)
+
+## Validade legal
+- Lei 14.063/2020 — Assinatura Eletrônica Avançada
+- Resolução CFP nº 01/2009 — Prontuários eletrônicos
+- Hash SHA-256 do conteúdo + log de auditoria imutável
+- QR Code de validação pública (sem login)
+
+## Estrutura de arquivos
+```
+supabase/migrations/20260526_digital_signatures.sql
+src/
+├── utils/cryptoUtils.js
+├── utils/documentTemplates.js
+├── services/signatureService.js
+├── services/govbrService.js
+├── services/documentService.js
+├── hooks/useDocuments.js
+├── hooks/useSignature.js
+├── components/documents/
+│   ├── SignatureModal.jsx
+│   ├── SignatureStatusBadge.jsx
+│   ├── DocumentGenerator.jsx
+│   └── DocumentList.jsx
+├── pages/Documentos.jsx
+├── pages/ValidarDocumento.jsx     (/validar/:hash — rota PÚBLICA)
+├── pages/GovBrCallback.jsx        (/govbr/callback — rota PÚBLICA)
+└── routes/documentosRoutes.jsx    (instruções de integração)
+api/govbr/token.js                 (Vercel serverless — mantém client_secret)
+```
+
+## Variáveis de ambiente
+```
+VITE_GOVBR_CLIENT_ID=         (opcional — deixar vazio para usar só OTP)
+VITE_GOVBR_REDIRECT_URI=      (ex: https://seudominio.com/govbr/callback)
+GOVBR_CLIENT_SECRET=          (APENAS no servidor Vercel — nunca no .env local)
+```
+
+---
+
 # FUNCIONALIDADES FUTURAS
 
 - Telemedicina
-- Assinatura digital
 - Integração WhatsApp
 - Emissão de recibos
 - IA para auxílio clínico
